@@ -19,7 +19,7 @@ import subprocess
 import sys
 import time
 
-GO_VERSION = "p3-go-v6"   # + PIPELINE 5 8b: concise terminal (Brief), P5_VERBOSE=1 = everything
+GO_VERSION = "p3-go-v9"   # v9: MTC died AFTER saving a checked plan -> that plan is used (P5_KEEP_SAVED_PLAN=1) |   # v8: a plan found on the retry clears the first attempt's "Planning FAILED" |   # v7 (PIPELINE 5 speed 6): uses p5_prep.py's prompts / real-arm answer (P5_PREP_FILE) |   # + PIPELINE 5 8b: concise terminal (Brief), P5_VERBOSE=1 = everything
 
 # (regex on a line of the run script's output, step name). The first match of each starts that step; the previous step ends there.
 # v3: the perception steps are named from p2_perceive's own banner lines ("# 2/4  <text>"), so the table fits both the worker path
@@ -49,6 +49,20 @@ DETAIL_RES = [(re.compile(r"\[M2T2\] finished in ([\d.]+) s"), "M2T2 %s s"),
               (re.compile(r"\[GraspMolmo\] place answered in ([\d.]+) s"), "place answer %s s")]
 FAIL_RE = re.compile(r"Failing stage")
 PLAN_FAILED_RE = re.compile(r"Planning FAILED")             # pipeline 1's MTC: no solution at all (its process still exits cleanly)
+def _p10_saved_plan_ok(t0, mode, runs=None, env=None):
+    """PIPELINE 5 round 10: True if THIS run saved a plan that may be executed (newer than the run's start, not refused, its file there)."""
+    import json as _j
+    e = os.environ if env is None else env
+    if mode != "plan" or e.get("P5_KEEP_SAVED_PLAN", "0") != "1":
+        return False
+    runs = runs or os.path.expanduser("~/p3_runs")
+    try:
+        meta = _j.load(open(os.path.join(runs, "p5_plan_latest.json")))
+    except (OSError, ValueError):
+        return False
+    return float(meta.get("unix_time", 0)) >= t0 and not meta.get("refusal") and os.path.isfile(os.path.join(runs, "p5_plan_latest.bin"))
+
+
 DIED_RE = re.compile(r"process has died")                    # ros2 launch: the MTC process crashed (the log filter in the pipe hides its exit code)
 MIN_HOME_MOVE_S_REAL = float(os.environ.get("P3_MIN_HOME_S", "8"))   # v6: the start-pose move on the REAL arm takes at least 8 s (was 15 s; the
                                                                        # 4 s default was too fast). P3_MIN_HOME_S=15 restores the old value.
@@ -221,13 +235,39 @@ def real_arm():
     exported in this terminal - an unset variable must never make the real arm look simulated."""
     if "v" not in _REAL:
         env_says = os.environ.get("REAL_ARM", "0") == "1" or os.environ.get("JOINT_STATES_TOPIC", "") == "/feedback/joint_states"
-        rc, out = ros2("topic", "list")
-        _REAL["v"] = env_says or (rc == 0 and "/feedback/joint_states" in out.split())
+        d = _prep_file()
+        if env_says:                                                  # PIPELINE 5 speed 6: the answer is known - no `ros2 topic list`
+            _REAL["v"] = True
+        elif d is not None and "real_arm" in d:                       # p5_prep.py looked already
+            _REAL["v"] = bool(d["real_arm"])
+        else:
+            rc, out = ros2("topic", "list")
+            _REAL["v"] = env_says or (rc == 0 and "/feedback/joint_states" in out.split())
     return _REAL["v"]
+
+
+def _prep_file(task=None, target=None, check_prompts=False):
+    """PIPELINE 5 speed 6: p5_prep.py's result (P5_PREP_FILE) - only if it is from THIS run (under 300 s old, the same prompts asked)."""
+    p = os.environ.get("P5_PREP_FILE")
+    if not p:
+        return None
+    try:
+        import json as _json
+        d = _json.load(open(p))
+    except (OSError, ValueError):
+        return None
+    if time.time() - float(d.get("time", 0)) > 300:
+        return None
+    if check_prompts and (d.get("task_req") != task or d.get("target_req") != target):
+        return None
+    return d
 
 
 def set_and_show_prompts(task, target):
     """Set the GraspMolmo node's prompts (if given) and read them back. Returns (source, target) or raises SystemExit with a clear message."""
+    d = _prep_file(task, target, check_prompts=True)               # PIPELINE 5 speed 6: p5_prep.py set + read them back already
+    if d is not None:
+        return d["source"], d["target"]
     import json as _json
     for name, val in (("source_prompt", task), ("target_prompt", target)):
         if val:
@@ -336,6 +376,9 @@ def main(argv=None):
             say("[%s] %s" % (fmt(now - t0), line.rstrip("\n")), brief.line(line))
             if PLAN_FAILED_RE.search(line):
                 tm.plan_failed = True
+            elif FOUND_RE.search(line) and tm.plan_failed:            # PIPELINE 5 7b: the automatic retry (P5_MTC_RETRY) found a plan
+                tm.plan_failed = False
+                _say_both("(the first search found nothing; the retry found a plan - it is used)")   # round 13 wording
             if DIED_RE.search(line):
                 tm.died = True
             if mode == "plan" and FOUND_RE.search(line):
@@ -369,6 +412,9 @@ def main(argv=None):
         _say_both(ann)
     for line in tm.table(now):
         _say_both(line)
+    if tm.died and not tm.plan_failed and _p10_saved_plan_ok(t0, mode):   # PIPELINE 5 round 10
+        tm.died, rc = False, 0
+        _say_both("(MTC's process died while closing, AFTER it saved a checked plan - that plan is used; P5_KEEP_SAVED_PLAN=0 = the old stop)")
     if tm.died:
         rc = 1
         _say_both("MTC CRASHED (its process died): read the lines just above 'process has died' for the Python error. The arm stopped where it was.")

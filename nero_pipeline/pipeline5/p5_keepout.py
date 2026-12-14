@@ -19,7 +19,7 @@ import numpy as np
 
 import p5_gripper
 
-P5_KEEPOUT_VERSION = "p5-keepout-v1"
+P5_KEEPOUT_VERSION = "p5-keepout-v2"   # v2: inside_fast (P5_FAST_WRIST=1), the same mask
 GROW_M = 0.03
 MAX_SKEW_S = 120.0
 REPORT = os.path.expanduser("~/p3_runs/p5_grasp_latest.json")
@@ -46,6 +46,21 @@ def inside(P, boxes, grow=GROW_M):
     return m
 
 
+def inside_fast(P, boxes, grow):
+    """PIPELINE 5 speed 2: the same mask as inside() - only points inside each box's axis-aligned outline (grown) are rotated and checked."""
+    P = np.asarray(P, float).reshape(-1, 3)
+    m = np.zeros(len(P), bool)
+    for b in boxes:
+        tcp, R = np.asarray(b["tcp"], float), np.asarray(b["R"], float)
+        lo, hi = np.asarray(b["lo"], float) - grow, np.asarray(b["hi"], float) + grow
+        corners = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]) @ R.T + tcp
+        cand = np.nonzero(np.all((P >= corners.min(0) - 1e-9) & (P <= corners.max(0) + 1e-9), axis=1) & ~m)[0]
+        if len(cand):
+            q = (P[cand] - tcp) @ R
+            m[cand] = np.all((q >= lo) & (q <= hi), axis=1)
+    return m
+
+
 def apply_latest(P, mask_time=None, report=REPORT, env=None):
     """Wrist points -> (points outside the latest grasp step's corridor, note). Unchanged (with the reason) when off, missing, failed or from
     another look."""
@@ -64,6 +79,6 @@ def apply_latest(P, mask_time=None, report=REPORT, env=None):
         return P, "keep-out: the grasp-step report is from another look (%.0f s apart) - wrist boxes unchanged" % abs(t - mask_time)
     if mask_time is None and time.time() - t > 600:
         return P, "keep-out: the grasp-step report is %.0f min old - wrist boxes unchanged" % ((time.time() - t) / 60)
-    m = inside(P, boxes)
+    m = inside_fast(P, boxes, GROW_M) if e.get("P5_FAST_WRIST", "0") == "1" else inside(P, boxes)   # PIPELINE 5 speed 2: the same mask
     n_grasps = len({b["grasp"] for b in boxes})
     return P[~m], "keep-out: %d wrist point(s) in the gripper's checked corridor (%d grasp(s), +%.0f cm) left out" % (int(m.sum()), n_grasps, 100 * GROW_M)

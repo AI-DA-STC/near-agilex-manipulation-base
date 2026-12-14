@@ -27,25 +27,42 @@ ec73c1f4858530dbd7036557d383a9de  tests/test_p4_wrist.py -> tests/test_p5_wrist.
 # 8b: core/p3_go.py edited after the copy: the concise terminal (Brief; P5_VERBOSE=1 = everything)
 # 8e: core/p3_mtc.py: ARM_MAX_VEL from P5_ARM_MAX_VEL (default 0.5 rad/s, was 0.3)
 # p5-speed-patch-v1 edited: core/p3_mtc.py, p5_fuse_node.py, p5_run.sh (shipped md5 below updated)
+# p5-speed2-patch-v1 edited: p5_fuse_node.py, p5_keepout.py, p5_run.sh (shipped md5 below updated)
+# p5-speed3-patch-v1 edited: p5_call_client.py, p5_fast_plan.sh, p5_grasp_node.py, p5_run.sh, start_pipeline5_fast.sh (shipped md5 below updated)
+# p5-speed4-patch-v1 edited: p5_grasp_core.py, start_pipeline5_fast.sh (shipped md5 below updated)
+# p5-speed5-patch-v1 edited: p5_call_client.py, p5_fast_plan.sh, p5_gen_worker.py, p5_grasp_node.py, p5_run.sh, start_pipeline5_fast.sh (shipped md5 below updated)
+# p5-speed6-patch-v1 edited: core/p3_go.py, p5_fast_plan.sh, p5_plan.sh, p5_prep.py, p5_run.sh (shipped md5 below updated)
+# p5-speed7-patch-v1 edited: core/p3_mtc.py, p5_execute.sh, p5_fast_go.sh, p5_fast_plan.sh, p5_fuse_node.py, p5_go.sh, p5_grasp_node.py, p5_place_core.py, start_pipeline5_fast.sh (shipped md5 below updated)
+# p5-speed7b-patch-v1 edited: core/p3_go.py (shipped md5 below updated)
+# p5-round8-patch-v1 edited: core/p3_mtc.py, p5_exec_plan.py, p5_fast_go.sh, p5_fast_plan.sh, p5_path_check.py (shipped md5 below updated)
+# p5-round9-patch-v1 edited: core/p3_mtc.py, p5_fast_go.sh, p5_fast_plan.sh, p5_grasp_core.py, p5_grasp_node.py, p5_place_core.py, p5_run.sh, start_pipeline5_fast.sh (shipped md5 below updated)
+# p5-windows-patch-v1 edited: p5_grasp_node.py, p5_windows.py, p5_windows.sh, start_pipeline5.sh, start_pipeline5_fast.sh (shipped md5 below updated)
+# p5-round10-patch-v1 edited: core/p3_go.py, core/p3_mtc.py, p5_episodes.py, p5_fast_go.sh, p5_fast_plan.sh, p5_health.py, p5_health.sh, p5_run.sh, start_pipeline5_fast.sh (shipped md5 below updated)
+# p5-round11-patch-v1 edited: core/p3_mtc.py, p5_fast_go.sh, p5_fast_plan.sh, p5_zones.py (shipped md5 below updated)
+# p5-round12-patch-v1 edited: p5_grasp_core.py, p5_grasp_node.py, p5_support.py, start_pipeline5_fast.sh, tests/test_p5_support.py (shipped md5 below updated)
+# p5-round12-patch-v2 edited: p5_grasp_core.py, p5_grasp_node.py, tests/test_p5_support.py (shipped md5 below updated)
+# p5-round13-patch-v1 edited: core/p3_go.py, core/p3_mtc.py, p5_fast_go.sh, p5_fast_plan.sh, p5_run.sh (shipped md5 below updated)
+# p5-round14-patch-v1 edited: p5_path_check.py (shipped md5 below updated)
+# p5-round16-patch-v1 edited: p5_fuse_node.py, start_pipeline5_fast.sh (shipped md5 below updated)
 # shipped:
 d1fee1a024025db52c9557bf0fc09949  core/add_table_box.py
 52d7a0a5f14b527f94bc04934d866c65  core/p3_calib_check.py
 bc812744c44fec9a304d9b88c79773f2  core/p3_fingers.py
 43f8fe90aa0a977ca5baa32e6db7a24a  core/p3_geometry.py
-3dd7d9eb7ab810900331549fdfadde90  core/p3_go.py
+39fa6708f135d66cbe9aa17002b313f5  core/p3_go.py
 240e2cb4809341455045b05b5c238a2c  core/p3_graspmolmo_node.py
 db7211b765ce0ebc7d8c629b52025805  core/p3_graspmolmo_worker.py
 d78a778920614d2558636a9ee1a5f792  core/p3_jobs.py
 bb770d3aa32627c5a880e1e9c3ca52bf  core/p3_logfilter.py
 77b20672f16aec4fb68100ea8614afcb  core/p3_mtc.launch.py
-973da17726a53962ae31b97c1766f5ed  core/p3_mtc.py
+286b6f6777540e30d5d514eebac15463  core/p3_mtc.py
 87340533bfd37c5ea82fdfb250e9e010  core/p3_obstacles.py
 8beb28fbd384375abdea863a31beefdd  core/p3_picture.py
 5a7901c7993cffc38eb228a03f918984  core/p3_scene.py
 47ceef0ca62b2bcd382bcf05dcf2444b  core/p3_tablez.py
 2c8f228f664590ae24a215964abd7d06  core/worker_client.py
-877f5a7197372b9b5a9806cfb760304a  p5_fuse_node.py
-e6f4f5dd2ec4da3016e92017253c37f8  p5_run.sh
+18f9f178e8d72d25406e8a4d9d88e364  p5_fuse_node.py
+8ebf8bb678db595bc29b8ad5c03c730c  p5_run.sh
 d520c59d9acc0b456f25be6bfe333828  p5_wrist_obstacles.py
 195f48765ccd677087e22a7a0725b5cc  tests/test_p5_fuse.py
 75326b4f0c68ce23db3403e00a132dab  tests/test_p5_wrist.py

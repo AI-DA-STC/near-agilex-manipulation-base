@@ -27,7 +27,42 @@ import numpy as np
 
 import p5_gripper
 
-P5_GRASP_CORE_VERSION = "p5-grasp-core-v8l"   # 7l: a floor measured below the table -> the table is the floor; pads must cover half the height (was 60 %) |   # v8: top-camera points block everything BELOW them (columns); the camera (one side) checked on both sides
+FAST_GRASP = __import__("os").environ.get("P5_FAST_GRASP", "0") == "1"   # PIPELINE 5 speed 4 (v8m): read when the grasp node starts
+NEAR_EXTRA_M = 0.05   # the nearest-obstacle distance is first looked for among the points this close to the fingers
+
+
+def near_points(arrays, tcp, R, box_sets, grow, mirrored=True):
+    """PIPELINE 5 speed 4: for each array, the points (in their original order) inside the outline - in the GRIPPER's frame - of every box
+    in box_sets grown by `grow` (and of the same boxes rolled 180 deg about the approach axis, MTC's 'flip', if mirrored). A point outside
+    it cannot be inside any of those boxes, nor within `grow` of one, so every hit count / hit list of a candidate is the same on these
+    points as on all points."""
+    b = np.array([(lo, hi) for boxes in box_sets for lo, hi in boxes.values()], float)        # (n, 2, 3) in the gripper frame
+    lo, hi = b[:, 0].min(0) - grow, b[:, 1].max(0) + grow
+    if mirrored:                                                                            # R @ diag(-1, -1, 1): x and y change sign
+        lo, hi = np.array([min(lo[0], -hi[0]), min(lo[1], -hi[1]), lo[2]]), np.array([max(hi[0], -lo[0]), max(hi[1], -lo[1]), hi[2]])
+    lo, hi = lo - 1e-9, hi + 1e-9
+    out = []
+    for a in arrays:
+        if len(a):
+            q = (np.asarray(a, float).reshape(-1, 3) - tcp) @ R
+            a = a[np.all((q >= lo) & (q <= hi), axis=1)]
+        out.append(a)
+    return out
+
+
+def in_box_many(q, boxes, margin=0.0):
+    """PIPELINE 5 speed 4: in_box() for several boxes at once -> (len(q), len(boxes)) bool; column j == in_box(q, boxes[j], margin)."""
+    lo = np.array([np.asarray(bx[0]) - margin for bx in boxes]).reshape(-1, 3)
+    hi = np.array([np.asarray(bx[1]) + margin for bx in boxes]).reshape(-1, 3)
+    out = np.zeros((len(q), len(lo)), bool)
+    if len(q) and len(lo):
+        idx = np.nonzero(np.all((q >= lo.min(0)) & (q <= hi.max(0)), axis=1))[0]   # a point inside a box is inside the boxes' outline
+        if len(idx):
+            qq = q[idx]
+            out[idx] = np.all((qq[:, None, :] >= lo[None]) & (qq[:, None, :] <= hi[None]), axis=2)
+    return out
+
+P5_GRASP_CORE_VERSION = "p5-grasp-core-v8p"   # 8p: the middle only for box-like objects (12b) |   # 8o: support_z / support_floor (round 12) |   # 8n: P5_STACK - grasp the middle, jaws square to the faces |   # 8m: P5_FAST_GRASP=1 checks each candidate only against the points near it (the same result) |   # 7l: a floor measured below the table -> the table is the floor; pads must cover half the height (was 60 %) |   # v8: top-camera points block everything BELOW them (columns); the camera (one side) checked on both sides
 # v7: v7: jaws off-centre by up to 8 mm (room beside a wall); fused-cloud margin 3 mm (voxel MEANS now)
 # v6: v6: higher grasps (+5/+10 mm) when the low one is blocked; corner limit 1 mm; centring up to 40 mm; blocking points kept
 # v5: v5: the wrist camera box is checked too (neighbours, fused cloud)
@@ -36,6 +71,61 @@ P5_GRASP_CORE_VERSION = "p5-grasp-core-v8l"   # 7l: a floor measured below the t
 # v2: v2: tapered fingers (measured), width measured where the fingers touch
 # v1: one box per finger
 DOWN = np.array([0.0, 0.0, -1.0])
+
+
+def min_area_rect(xy, cell=0.004, max_pts=4000):
+    """PIPELINE 5 round 9: the smallest rectangle around points seen from above -> {cx, cy, yaw_deg (0..90: the direction of one pair of
+    faces), lx, ly} or None. Lone points (fewer than a quarter of the usual neighbours within one 4 mm cell) are ignored first.
+    For a cube: its top face; for anything else: its main directions. About +-2 deg from the camera's ~3 mm point spacing."""
+    P = np.asarray(xy, float).reshape(-1, 2)
+    if len(P) > max_pts:
+        P = P[np.linspace(0, len(P) - 1, max_pts).astype(int)]
+    if len(P) < 10:
+        return None
+    ij = np.floor(P / cell).astype(int)
+    cnt = {}
+    for c in map(tuple, ij):
+        cnt[c] = cnt.get(c, 0) + 1
+    nb = np.array([sum(cnt.get((i + a, j + b), 0) for a in (-1, 0, 1) for b in (-1, 0, 1)) for i, j in ij])
+    P = P[nb >= max(3, 0.25 * float(np.median(nb)))]
+    if len(P) < 10:
+        return None
+    c = P.mean(0)
+    Q = P - c
+
+    def box(d):
+        a = math.radians(d)
+        u = Q @ np.array([math.cos(a), math.sin(a)])
+        v = Q @ np.array([-math.sin(a), math.cos(a)])
+        return ((u.max() - u.min()) * (v.max() - v.min()), d, u.min(), u.max(), v.min(), v.max())
+    best = min((box(d) for d in np.arange(0.0, 90.0, 1.0)), key=lambda r: r[0])
+    best = min((box(d) for d in np.arange(best[1] - 1.0, best[1] + 1.001, 0.1)), key=lambda r: r[0])
+    _, d, ulo, uhi, vlo, vhi = best
+    a = math.radians(d)
+    cu, cv = 0.5 * (ulo + uhi), 0.5 * (vlo + vhi)
+    cx = c[0] + cu * math.cos(a) - cv * math.sin(a)
+    cy = c[1] + cu * math.sin(a) + cv * math.cos(a)
+    area = float((uhi - ulo) * (vhi - vlo))
+    return {"cx": float(cx), "cy": float(cy), "yaw_deg": float(round(d, 1) % 90.0), "lx": float(uhi - ulo), "ly": float(vhi - vlo),
+            "fill": (_hull_area(P) / area) if area > 1e-9 else 0.0}     # 12b: how box-like from above (cube ~0.95, eggplant / can ~0.8)
+
+
+def _hull_area(P):
+    """area of the convex hull of 2-D points (round 12b)"""
+    P = np.unique(np.round(np.asarray(P, float), 5), axis=0)
+    if len(P) < 3:
+        return 0.0
+    P = P[np.lexsort((P[:, 1], P[:, 0]))]
+    def half(pts):
+        h = []
+        for p in pts:
+            while len(h) >= 2 and ((h[-1][0] - h[-2][0]) * (p[1] - h[-2][1]) - (h[-1][1] - h[-2][1]) * (p[0] - h[-2][0])) <= 0:
+                h.pop()
+            h.append(p)
+        return h
+    H = np.array(half(P)[:-1] + half(P[::-1])[:-1])
+    x, y = H[:, 0], H[:, 1]
+    return float(0.5 * abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))))
 
 CFG = {
     "max_tilt_deg": 20.0,      # tier 1
@@ -206,6 +296,18 @@ def generate(obj_pts, scene_pts, fused_pts, gpoint, table_z, clearance, cfg=None
     if floor < table_z:                                          # 7l: an object on the table cannot reach below it - the TABLE is its floor
         floor_note += "; below MoveIt's table by %.0f mm -> the table is used" % (1000 * (table_z - floor))
         floor = table_z
+    if C.get("support_z") is not None and C["support_z"] > floor + 0.003:   # round 12: SAM2's region held what the object stands on (peeled off)
+        floor_note += "; it stands on a support %+.0f mm higher: the support's top is the floor" % (1000 * (C["support_z"] - floor))
+        floor = float(C["support_z"])
+    elif C.get("support_floor"):                                           # round 12: a support only a little wider than the object (foam)
+        try:
+            import p5_support as _sp
+            _lev = _sp.near_support(S, O, floor, float(np.percentile(O[:, 2], 95)))
+            if _lev is not None:
+                floor_note += "; right around it most points are %+.0f mm higher: it stands on a support - that is the floor" % (1000 * (_lev - floor))
+                floor = _lev
+        except ImportError:
+            pass
     O = O[O[:, 2] > floor + 0.005]
     if len(O) < 30:
         return fail("the object region is (almost) all at floor height")
@@ -214,6 +316,15 @@ def generate(obj_pts, scene_pts, fused_pts, gpoint, table_z, clearance, cfg=None
     if d0[i0] > C["snap_max"]:
         return fail("GraspMolmo's point is %.0f mm from the object (max %.0f mm)" % (1000 * d0[i0], 1000 * C["snap_max"]))
     c0 = g[:2].copy() if d0[i0] < 0.003 else O[i0, :2].copy()
+    rect = min_area_rect(O[:, :2])                                # PIPELINE 5 round 9: the object's middle and face directions (from above)
+    info["object_rect"] = rect
+    boxy = rect is not None and rect.get("fill", 1.0) >= C.get("centre_min_fill", 0.0)     # 12b: only a box-like object is grasped in the middle
+    if C.get("centre_on_object") and rect is not None:
+        info["centre_rule"] = ("the middle (box-like from above, fill %.2f)" % rect.get("fill", 1.0) if boxy else
+                               "GraspMolmo's point (not box-like from above, fill %.2f < %.2f)" % (rect.get("fill", 1.0), C.get("centre_min_fill", 0.0)))
+    if C.get("centre_on_object") and boxy:                       # P5_STACK=1: grasp the middle; GraspMolmo's point only picked WHICH object
+        info["molmo_xy"] = c0.tolist()
+        c0 = np.array([rect["cx"], rect["cy"]])
     patch = O[np.hypot(O[:, 0] - c0[0], O[:, 1] - c0[1]) < C["patch_r"]]
     if len(patch) < 30:
         return fail("too few object points near the grasp point (%d)" % len(patch))
@@ -246,6 +357,10 @@ def generate(obj_pts, scene_pts, fused_pts, gpoint, table_z, clearance, cfg=None
             angles.append(a)
         if len(angles) >= C["n_angles"]:
             break
+    if C.get("centre_on_object") and boxy:                       # round 9: jaws square to the faces too (12b: box-like only)
+        for extra in (math.radians(rect["yaw_deg"]), math.radians(rect["yaw_deg"]) + 0.5 * math.pi):
+            if all(angle_diff180(extra, b) > math.radians(2.0) for b in angles):
+                angles.append(angle_mod180(extra))
     for extra in (minor, minor + 0.5 * math.pi):   # the narrow axis, and the long axis (used when the narrow side is blocked and it still fits)
         if all(angle_diff180(extra, b) > math.radians(7.5) for b in angles):
             angles.append(angle_mod180(extra))
@@ -306,6 +421,8 @@ def generate(obj_pts, scene_pts, fused_pts, gpoint, table_z, clearance, cfg=None
                                           own_open=own_open, overlap=overlap, pad=pad, tcp=tcp, R=R, ok=True, why=""))
 
     # 5. checks
+    O_up_all, S_other_all, F_all = O_up, S_other, F                # PIPELINE 5 speed 4: check() may look at fewer of them
+
     def check(cd, open_w):
         if open_w > G["OPEN_MAX"] + 1e-9:
             return False, "object %.0f mm wide + %.0f mm margin > the gripper's %.0f mm" % (
@@ -316,6 +433,11 @@ def generate(obj_pts, scene_pts, fused_pts, gpoint, table_z, clearance, cfg=None
         tcp, R = cd["tcp"], cd["R"]
         bx0, bxs = p5_gripper.boxes(G, open_w), p5_gripper.boxes(G, open_w, sweep=G["APPROACH_M"])
         bcol = p5_gripper.boxes(G, open_w, sweep=C["column_up"])     # for top-camera points (columns): a 30 cm post's top is above the pregrasp
+        if FAST_GRASP:                                                # speed 4: only the points near THIS candidate (both camera sides)
+            grow = max(C["fine_margin"], C["fused_margin"]) + C["palm_gap"] + 1e-6   # every box margin used below (the body: + palm_gap)
+            O_up, S_other, F = near_points((O_up_all, S_other_all, F_all), tcp, R, (bx0, bxs, bcol), grow)
+        else:
+            O_up, S_other, F = O_up_all, S_other_all, F_all
         if "camera" in bxs:
             # v8: the fingers are symmetric, the camera is on ONE side: the same grasp rolled 180 deg about the approach (MTC's 'flip') puts it on
             # the other side. Keep the orientation whose camera box is clearer (MTC still tries both; MoveIt rejects a blocked one).
@@ -346,12 +468,14 @@ def generate(obj_pts, scene_pts, fused_pts, gpoint, table_z, clearance, cfg=None
         qO, qS, qF = to_frame(O_up, tcp, R), to_frame(S_other, tcp, R), to_frame(F, tcp, R)
         for side in ("finger+", "finger-"):
             segs = [k for k in fn if k.startswith(side)]
-            m = np.any([in_box(qO, bcol[k], C["fine_margin"]) for k in segs], axis=0)
+            m = (in_box_many(qO, [bcol[k] for k in segs], C["fine_margin"]).any(axis=1) if FAST_GRASP else
+                 np.any([in_box(qO, bcol[k], C["fine_margin"]) for k in segs], axis=0))
             if int(m.sum()) > C["max_hits_fine"]:
                 cd["hit_pts"] = O_up[m][:80].tolist()
                 return False, "%s would land on the object (%d points)" % (side, int(m.sum())), {}
             if len(qS):
-                m = np.any([in_box(qS, bcol[k], C["fine_margin"]) for k in segs], axis=0)
+                m = (in_box_many(qS, [bcol[k] for k in segs], C["fine_margin"]).any(axis=1) if FAST_GRASP else
+                     np.any([in_box(qS, bcol[k], C["fine_margin"]) for k in segs], axis=0))
                 if int(m.sum()) > C["max_hits_fine"]:
                     cd["hit_pts"] = S_other[m][:80].tolist()
                     return False, "%s would hit a neighbour (%d top-camera points, up to %.0f mm above the floor)" % (
@@ -369,14 +493,24 @@ def generate(obj_pts, scene_pts, fused_pts, gpoint, table_z, clearance, cfg=None
             if int(m.sum()) > C["max_hits_fine"]:
                 cd["hit_pts"] = SO_[m][:80].tolist()
                 return False, "the wrist camera would hit something (%d top-camera points)" % int(m.sum()), {}
-        for name, b in bxs.items():
-            m = in_box(qF, b, C["fused_margin"])
+        MF = in_box_many(qF, list(bxs.values()), C["fused_margin"]) if FAST_GRASP else None   # speed 4: every box at once, same order
+        for j, (name, b) in enumerate(bxs.items()):
+            m = MF[:, j] if FAST_GRASP else in_box(qF, b, C["fused_margin"])
             n = int(m.sum())
             if n > C["max_hits_fused"]:
                 cd["hit_pts"] = F[m][:80].tolist()
                 return False, "%s would hit an obstacle seen in the fused cloud (%d voxels)" % (name.rstrip("0123456789"), n), {}
-        q = np.vstack([qS, qF]) if len(qF) else qS
-        dmin = min([float(box_dist(q, bx0[k]).min()) for k in fn]) if len(q) else 1.0
+        if FAST_GRASP:                                                # speed 4: the nearest point to the fingers - first among those near them
+            Sd, Fd = near_points((S_other_all, F_all), tcp, R, ({k: bx0[k] for k in fn},), NEAR_EXTRA_M, mirrored=False)
+            qd = np.vstack([to_frame(Sd, tcp, R), to_frame(Fd, tcp, R)])
+            dmin = min([float(box_dist(qd, bx0[k]).min()) for k in fn]) if len(qd) else 2.0
+            if dmin > NEAR_EXTRA_M:                                   # none that near: it may lie farther out - measure on all, as before
+                qS_a, qF_a = to_frame(S_other_all, tcp, R), to_frame(F_all, tcp, R)
+                q = np.vstack([qS_a, qF_a]) if len(qF_a) else qS_a
+                dmin = min([float(box_dist(q, bx0[k]).min()) for k in fn]) if len(q) else 1.0
+        else:
+            q = np.vstack([qS, qF]) if len(qF) else qS
+            dmin = min([float(box_dist(q, bx0[k]).min()) for k in fn]) if len(q) else 1.0
         return True, "", {"clear_m": dmin, "reach_m": reach, "tip_mm": 1000 * (tip_z - floor_tips)}
 
     def cost(cd, m):
@@ -389,6 +523,8 @@ def generate(obj_pts, scene_pts, fused_pts, gpoint, table_z, clearance, cfg=None
             "raise": C["w_raise"] * cd.get("raise_mm", 0.0) / 10.0,
             "shift": C["w_shift"] * abs(cd.get("shift_mm", 0.0)) / 10.0,
             "reach": C["w_reach"] * max(0.0, (m["reach_m"] - C["reach_soft"]) / 0.10),
+            "square": (C.get("w_square", 0.0) * min(abs((cd["jaw_deg"] - rect["yaw_deg"] + 45.0) % 90.0 - 45.0), 15.0) / 15.0
+                       if rect is not None and boxy else 0.0),     # round 9 (w_square > 0 with P5_STACK): jaws square to the faces (12b: box-like only)
         }
         return sum(terms.values()), terms
 

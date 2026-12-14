@@ -16,7 +16,8 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-P5_EXEC_VERSION = "p5-exec-plan-v2"   # v2: reads BOTH joint-state topics (best-effort QoS), prefers the real arm's feedback
+P5_EXEC_VERSION = "p5-exec-plan-v3"   # v3: P5_SAFE_SEND (default 1): a lost goal request is noticed and sent again; error codes in words
+# v2: reads BOTH joint-state topics (best-effort QoS), prefers the real arm's feedback
 # v1: picked the topic before discovery -> /joint_states, and missed best-effort publishers
 RUNS = os.path.expanduser("~/p3_runs")
 PLAN, META, LOOK = (os.path.join(RUNS, f) for f in ("p5_plan_latest.bin", "p5_plan_latest.json", "p5_grasp_latest.json"))
@@ -67,6 +68,49 @@ def current_joints(feedback, plain):
     if any(k.startswith("joint") for k in plain):
         return dict(plain), "/joint_states"
     return {}, "no joint states received"
+
+
+# v3: MoveIt's error codes (moveit_msgs/MoveItErrorCodes) in words, on the last line (the episode runner shows that line as the reason)
+CODE_MEANING = {
+    -1: "planning failed",
+    -2: "MoveIt found the plan invalid",
+    -3: "an obstacle box is on the next segment - MoveIt checks each segment just before it starts, and stopped",
+    -4: "control failed - the controller did not run the segment (e.g. the arm was not where it starts)",
+    -6: "timed out",
+    -7: "preempted - STOP was pressed or the goal was cancelled",
+}
+
+
+def explain(code):
+    return "code %s" % code + (": " + CODE_MEANING[code] if code in CODE_MEANING else "")
+
+
+TERMINAL = {4: "SUCCEEDED", 5: "CANCELED", 6: "ABORTED"}   # action_msgs/GoalStatus
+
+
+def after_no_answer(status_of_ours, moved):
+    """MoveIt did not answer our goal request in time (pure, tested offline). Our goal in MoveIt's status list, or the arm moving -> 'started'
+    (MoveIt has it: NEVER send again); neither -> 'lost' (the request never arrived: safe to send again)."""
+    return "started" if (status_of_ours is not None or moved) else "lost"
+
+
+def send_safely(send, wait_answer, status_of, moved, settle, log, tries=3):
+    """Send the goal; when no answer comes, look before sending again (pure logic, ROS passed in; tested offline).
+    send() -> (goal id, future); wait_answer(future) -> goal handle or None; status_of(id) -> latest status or None; moved() -> bool;
+    settle() waits ~2 s for late status messages. -> ('handle', gh) | ('started', id) | ('lost', None)"""
+    for k in range(tries):
+        gid, fut = send()
+        gh = wait_answer(fut)
+        if gh is not None:
+            return "handle", gh
+        settle()
+        if after_no_answer(status_of(gid), moved()) == "started":
+            log("MoveIt took the goal but its answer got lost - following its progress instead (not sending it again).")
+            return "started", gid
+        if k < tries - 1:
+            log("No answer from MoveIt, the goal is not in its list and the arm did not move: the request was lost on the way "
+                "(a new connection's first message) - sending it again (%d/%d)." % (k + 2, tries))
+    return "lost", None
 
 
 def main():
@@ -127,7 +171,64 @@ def main():
     if route_msg:
         print(route_msg, flush=True)
     code = None
-    if route == "task":
+    safe = os.environ.get("P5_SAFE_SEND", "1") != "0"
+    if route == "task" and safe:                              # v3
+        import uuid
+        from unique_identifier_msgs.msg import UUID
+        from action_msgs.msg import GoalStatusArray
+        try:
+            from rclpy.qos import qos_profile_action_status_default as status_qos
+        except ImportError:
+            from rclpy.qos import QoSProfile, QoSDurabilityPolicy, QoSReliabilityPolicy
+            status_qos = QoSProfile(depth=1, reliability=QoSReliabilityPolicy.RELIABLE, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL)
+        seen = {}
+        node.create_subscription(GoalStatusArray, "/execute_task_solution/_action/status",
+                                 lambda m: seen.update({bytes(bytearray(s.goal_info.goal_id.uuid)): s.status for s in m.status_list}), status_qos)
+        start = {k: v for k, v in meta["start_joints"].items() if k.startswith("joint")}
+
+        def spin_for(s):
+            t = time.time()
+            while time.time() - t < s:
+                rclpy.spin_once(node, timeout_sec=0.05)
+
+        def moved():
+            now, _ = current_joints(fb, js)
+            return any(k in now and abs(now[k] - v) > 0.02 for k, v in start.items())
+
+        def send():
+            gid = uuid.uuid4().bytes
+            goal = ExecuteTaskSolution.Goal()
+            goal.solution = sol
+            return gid, ac.send_goal_async(goal, goal_uuid=UUID(uuid=list(gid)))
+
+        def wait_answer(fut):
+            rclpy.spin_until_future_complete(node, fut, timeout_sec=float(os.environ.get("P5_GOAL_ANSWER_S", "8")))
+            return fut.result() if fut.done() else None
+
+        spin_for(1.0)                                         # let the new connection settle before the first request
+        how, got = send_safely(send, wait_answer, lambda gid: seen.get(gid), moved, lambda: spin_for(2.0),
+                               lambda m: print(m, flush=True))
+        if how == "handle" and not got.accepted:
+            print("Goal REJECTED by execute_task_solution (MoveIt answered: no). Nothing was executed.", flush=True)
+        elif how == "handle":
+            rf = got.get_result_async()
+            rclpy.spin_until_future_complete(node, rf)
+            code = rf.result().result.error_code.val
+            print("execute_task_solution: error_code.val = %s" % code, flush=True)
+        elif how == "started":
+            motion = sum(st.trajectory.joint_trajectory.points[-1].time_from_start.sec + 1.0
+                         for st in sol.sub_trajectory if len(st.trajectory.joint_trajectory.points))
+            t = time.time()
+            while seen.get(got) not in TERMINAL and time.time() - t < motion + 60.0:
+                rclpy.spin_once(node, timeout_sec=0.1)
+            st = seen.get(got)
+            code = 1 if st == 4 else None
+            print("execute_task_solution finished: %s (its error code was in the lost answer)"
+                  % TERMINAL.get(st, "no end seen within %.0f s" % (motion + 60)), flush=True)
+        else:
+            print("Goal NOT EXECUTED: MoveIt never received it (3 tries; the arm did not move). Run p5_execute.sh again only right "
+                  "after a plan - it refuses when the arm moved.", flush=True)
+    elif route == "task":                                     # P5_SAFE_SEND=0: exactly v2
         goal = ExecuteTaskSolution.Goal()
         goal.solution = sol
         fut = ac.send_goal_async(goal)
@@ -144,7 +245,7 @@ def main():
         code = F["execute_via_trajectories"](node, rclpy, ActionClient, ExecuteTrajectory, sol, log=lambda m: print(m, flush=True))
     node.destroy_node()
     ok = code == 1
-    print("EXECUTED: every segment succeeded." if ok else "EXECUTION DID NOT COMPLETE (code %s) - see above; STOP freezes the arm." % code, flush=True)
+    print("EXECUTED: every segment succeeded." if ok else "EXECUTION DID NOT COMPLETE (%s) - see above; STOP freezes the arm." % explain(code), flush=True)
     return 0 if ok else 2
 
 

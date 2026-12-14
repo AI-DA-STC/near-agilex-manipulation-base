@@ -43,7 +43,7 @@ import p5_keepout  # noqa: E402
 import p5_place_core as PC  # noqa: E402
 import p5_scene_objects as SO  # noqa: E402
 
-P5_NODE_VERSION = "p5-grasp-node-v6f"   # v6f: P5_REMOTE=1: SAM2 on the laptop (remote/p5_remote_sam2.py), local fallback |   # 8d: three pictures in the same window: GraspMolmo, SAM2 + place, grasps | 8c: the picture window is reused (stays where dragged) | 8a: one picture pops up per look (after the place step; at the grasp step if it fails) |   # v6b (7f): SAM2 = its BEST-rated usable proposal - the ONLY change from 7e
+P5_NODE_VERSION = "p5-grasp-node-v6l"   # v6l: P5_CENTRE (12b) |   # v6k: P5_SUPPORT (object on a brick / foam), picture 1 without the rough region |   # v6j: P5_STACK (grasp the middle, square, straight down first; object_rect reported) |   # v6i: place switches P5_PLACE_MATCH / P5_PLACE_ON_TOP |   # v6h: P5_GRASP_WORKER=1 scores the grasps in their own process |   # v6g: the grasp step's own timing at the end of its message |   # v6f: P5_REMOTE=1: SAM2 on the laptop (remote/p5_remote_sam2.py), local fallback |   # 8d: three pictures in the same window: GraspMolmo, SAM2 + place, grasps | 8c: the picture window is reused (stays where dragged) | 8a: one picture pops up per look (after the place step; at the grasp step if it fails) |   # v6b (7f): SAM2 = its BEST-rated usable proposal - the ONLY change from 7e
 # v6: v6: SAM2: the WHOLE object (largest usable proposal, score >= 0.3), not a tiny piece
 # v5: v5: the object in hand (carrot) and the wrist camera box go into MoveIt's scene
 # v4: v4: /p5/place - the place point moved to where the gripper fits, top boxes rebuilt around it
@@ -65,6 +65,12 @@ def env_cfg(env=None):
     e = os.environ if env is None else env
     cfg = {"max_tilt_deg": float(e.get("P5_MAX_TILT_DEG", "20")), "open_margin": float(e.get("P5_OPEN_MARGIN_M", "0.02")),
            "n_out": max(1, int(e.get("P5_GRASPS_TO_MOVEIT", "3"))), "offset_m": float(e.get("P5_OFFSET_M", "0.01"))}
+    if e.get("P5_SUPPORT", "0") == "1":                           # round 12: a support only a little wider than the object -> its floor
+        cfg["support_floor"] = True
+    if e.get("P5_STACK", "0") == "1":                            # round 9: the middle, square to the faces, straight down unless nothing fits
+        cfg.update(centre_on_object=True, w_tilt=4.0, w_shift=1.0, w_square=1.0)
+        _c = e.get("P5_CENTRE", "auto")                              # 12b: auto = the middle only for box-like objects (cubes, bricks);
+        cfg["centre_min_fill"] = {"always": 0.0, "never": 9.0}.get(_c, float(e.get("P5_CENTRE_MIN_FILL", "0.88")))   # else GraspMolmo's point
     if e.get("P5_MIN_CORNER_MM"):
         cfg["min_tip_corner"] = float(e["P5_MIN_CORNER_MM"]) / 1000.0
     if e.get("P5_RAISE_MM"):
@@ -292,6 +298,22 @@ def write_view(img, name="view.png", view_dir=None):
     os.replace(tmp + ".png", os.path.join(d, name))
 
 
+P5_LOOK_AT_START_VERSION = "look-at-start-v1"
+
+
+def start_picture(view_dir=None):
+    """P5_LOOK_AT_START=1: the picture window's first picture, before any plan -> its path"""
+    import cv2
+    d = view_dir or VIEW_DIR
+    os.makedirs(d, exist_ok=True)
+    img = np.full((480, 640, 3), 32, np.uint8)
+    for i, (t, sc) in enumerate((("Pipeline 5", 1.0), ("the grasp / place picture", 0.6), ("appears here after plan / go", 0.6))):
+        cv2.putText(img, t, (40, 200 + 50 * i), cv2.FONT_HERSHEY_SIMPLEX, sc, (200, 200, 200), 2 if i == 0 else 1)
+    p = os.path.join(d, "start.png")
+    cv2.imwrite(p, img)
+    return p
+
+
 def popup(src, state, view_dir=None, opener=None):
     """8a/8c: ONE picture window for the looks. The first look opens it; later looks REPLACE the picture inside that same window (the image viewer
     reloads it in place), so it stays where it was dragged. If it was closed, a new one opens. P5_POPUP=off: none. -> the path shown, or None."""
@@ -427,6 +449,14 @@ def main():
         def __init__(self):
             super().__init__("p5_grasp")
             self.cfg, self.fixed_clearance, self.cloud_check = env_cfg()
+            self.gen = None                                           # PIPELINE 5 speed 5 (v6h): the grasp generator in its own process
+            if os.environ.get("P5_GRASP_WORKER", "0") == "1":
+                try:
+                    from p5_gen_worker import GenWorker
+                    self.gen = GenWorker(log=lambda m: self.get_logger().warn(m))
+                    self.get_logger().info("grasp worker started (P5_GRASP_WORKER=1): the candidates are scored in their own process")
+                except Exception as e:                                # noqa: BLE001 - scored in the node then, as before
+                    self.get_logger().warn("grasp worker could not start (%s) - scoring in the node, as before" % e)
             self.geom, self.geom_note = p5_gripper.load()
             self.results, self.last, self.last_served = {}, {}, None
             self.mask_mode = os.environ.get("P5_MASK", "sam2")
@@ -467,6 +497,11 @@ def main():
             self.pub_tgt = self.create_publisher(Image, "/p5/mask_target", 10)
             self.place_mode = os.environ.get("P5_PLACE", "on")
             self.popup_state = {}                                        # 8a: the picture window of the latest look
+            if os.environ.get("P5_LOOK_AT_START", "0") == "1":             # the picture window opens now; looks replace its picture
+                try:
+                    popup(start_picture(), self.popup_state)
+                except Exception as e:                                   # noqa: BLE001
+                    self.get_logger().warn("picture window at start: %s" % e)
             self.look = {}                    # what /p5/grasps used, for /p5/place
             self.scene = None
             self.tf_buf = tf2_ros.Buffer()
@@ -561,7 +596,7 @@ def main():
                         cmask = masks[i] if i is not None else None
                     else:
                         cnote = "SAM2 failed: %s" % sr.get("error", "?")[:150]
-                pr = PC.choose_place(L["depth"], L["K"], L["R"], L["t"], uv0, cmask, self.geom, L["open"], L["jaw"])
+                pr = PC.choose_place(L["depth"], L["K"], L["R"], L["t"], uv0, cmask, self.geom, L["open"], L["jaw"], cfg=PC.env_cfg())   # speed 7
                 rep.update({k: v for k, v in pr.items() if k not in ("xyz0",)}, container_note=cnote)
                 if pr.get("uv") is None:
                     note = "place point UNCHANGED: %s (%s)" % (pr["why"], cnote)
@@ -569,6 +604,9 @@ def main():
                     new_mask = PC.place_disc(tmask.shape, pr["uv"])
                     note = "%s%s; release jaw %.0f deg fits; %s; %s" % (
                         "" if pr["ok"] else "WARNING: ", pr["why"], pr["jaw_deg"], pr.get("container", ""), cnote)
+                    if pr.get("hand_yaw_windows"):                    # speed 7: what MTC may use (P5_PLACE_MATCH=1)
+                        note += "; release hand yaw for MTC: %s deg (+-%.0f, checked)" % (
+                            " or ".join("%.0f" % w["hand_yaw_deg"] for w in pr["hand_yaw_windows"]), pr["hand_yaw_windows"][0]["band_deg"])
                     # the top camera's boxes again, around the NEW point (GraspMolmo's landing zone around its own point hid the wall next to it)
                     try:
                         import p3_obstacles
@@ -618,6 +656,12 @@ def main():
 
         def run(self):
             t_start = time.time()
+            tt, lap_t = {}, [t_start]                                     # PIPELINE 5 speed 3 (v6g): where the grasp step's time goes
+
+            def lap(name):
+                now = time.time()
+                tt[name] = tt.get(name, 0.0) + now - lap_t[0]
+                lap_t[0] = now
             k, r = None, None
             while time.time() - t_start < 5.0:                           # the topics may arrive just after /graspmolmo/segment returned
                 k, r = pick_result(self.results, self.last_served)
@@ -640,20 +684,32 @@ def main():
             p_cam = np.array([pc.x, pc.y, pc.z])
             gpoint = R_bc @ p_cam + t_bc
             uv = project(p_cam, K)
+            lap("topics")
             try:                                                          # 8d: picture 1/3 - GraspMolmo's pick point, at once
                 bgr1 = image_bgr(self.last["color"]) if "color" in self.last else None
                 if bgr1 is not None:
                     p1 = os.path.join(VIEW_DIR, "stage1.png")
-                    write_view(render_view(bgr1, K, R_bc, t_bc, self.geom, gm_mask, None, gpoint,
-                                           ["1/3  GraspMolmo: its pick point (cyan) and its rough region (green)",
+                    _r1 = os.environ.get("P5_PIC1_REGION", "0") == "1"    # round 12: GraspMolmo's rough region only on request (it is not SAM2)
+                    write_view(render_view(bgr1, K, R_bc, t_bc, self.geom, gm_mask if _r1 else None, None, gpoint,
+                                           ["1/3  GraspMolmo: its pick point (cyan)" + (" and its rough region (green, NOT SAM2)" if _r1 else ""),
                                             "next: SAM2 cuts out the object, the grasps, then the place point"]), "stage1.png")
                     popup(p1, self.popup_state)
             except Exception as e:
                 self.get_logger().warn("picture 1 not shown: %s" % e)
+            lap("picture1")
             mask, mask_note = self.object_mask(gm_mask, uv)
+            lap("mask")
             if mask is None:
                 self.last_served = k
                 return False, "REFUSED: " + mask_note
+            self.support_z = None
+            if os.environ.get("P5_SUPPORT", "0") == "1":                   # round 12: SAM2's region with the brick / foam in it -> the object only
+                try:
+                    import p5_support as SP
+                    mask, self.support_z, _snote = SP.peel(mask, depth, K, R_bc, t_bc, uv)
+                    mask_note = ("ON A SUPPORT: object only; " if self.support_z is not None else "") + mask_note + "; " + _snote
+                except Exception as e:                                   # noqa: BLE001
+                    mask_note += "; support check failed (%s: %s) - region kept" % (type(e).__name__, e)
             mmsg = Image()
             mmsg.header = r["mask"].header
             mmsg.height, mmsg.width, mmsg.encoding, mmsg.step = mask.shape[0], mask.shape[1], "mono8", mask.shape[1]
@@ -662,6 +718,7 @@ def main():
             obj, scene = gather_points(mask, depth, K, R_bc, t_bc, uv)
             self.look = {"depth": depth, "K": K, "R": R_bc, "t": t_bc, "mask": mask,
                          "bgr": image_bgr(self.last["color"]) if "color" in self.last else None, "open": None, "jaw": None}
+            lap("points")
             fused, fused_note = None, "off (P5_CLOUD_CHECK=off)"
             if self.cloud_check:
                 t0 = time.time()
@@ -672,20 +729,28 @@ def main():
                     fused_note = "%d voxels" % len(fused)
                 else:
                     fused_note = "NOT CHECKED: no fresh /p5/fused_points (is p5_fuse_node running?)"
+            lap("fused")
             table_z = p3_tablez.table_z()[0]
-            res = GC.generate(obj, scene, fused, gpoint, table_z, self.fixed_clearance, cfg=self.cfg, geom=self.geom)
+            gcfg = dict(self.cfg, support_z=getattr(self, "support_z", None))   # round 12: the support under the object, if any
+            res = None
+            if self.gen is not None:                                  # speed 5: the same function in its own process (None -> as before)
+                res = self.gen.generate(obj, scene, fused, gpoint, table_z, self.fixed_clearance, cfg=gcfg, geom=self.geom)
+            if res is None:
+                res = GC.generate(obj, scene, fused, gpoint, table_z, self.fixed_clearance, cfg=gcfg, geom=self.geom)
+            lap("generate")
             self.last_served = k
             now, stamp_str = time.time(), time.strftime("%Y-%m-%d %H:%M:%S")
             clr_note = ("fixed P5_TIP_CLEARANCE %.1f mm" % (1000 * self.fixed_clearance) if self.fixed_clearance else
                         "25 %% of the %.0f mm local height, 6-10 mm" % (1000 * res["info"].get("height", 0)) if "height" in res["info"] else "?")
             snap = os.path.join(SNAPS, "p5_%s.npz" % time.strftime("%Y%m%d_%H%M%S"))
             try:
-                save_snapshot(snap, obj, scene, fused, gpoint, table_z, self.fixed_clearance, self.cfg, self.geom,
+                save_snapshot(snap, obj, scene, fused, gpoint, table_z, self.fixed_clearance, gcfg, self.geom,
                               {"fused_note": fused_note, "frame": frame, "mask_note": mask_note})
             except Exception as e:
                 self.get_logger().warn("snapshot not saved: %s" % e)
             g_rep, r_rep = reports(res, clr_note, stamp_str, now)
             g_rep["fused_check"], g_rep["snapshot"], g_rep["gripper"], g_rep["mask"] = fused_note, snap, self.geom_note, mask_note
+            g_rep["object_rect"] = res["info"].get("object_rect")         # round 9: MTC puts THIS centre on the target (P5_STACK)
             if res["ok"]:
                 g_rep["keepout"] = p5_keepout.corridor(res["selected"], self.geom, res["info"]["open_width"])
             try:
@@ -697,6 +762,7 @@ def main():
                 json.dump(r_rep, open(RELAY_REPORT, "w"), indent=1, default=float)
             except Exception as e:
                 self.get_logger().warn("report not written: %s" % e)
+            lap("save")
             self.publish_markers(build_markers(res, gpoint, self.geom))
             try:
                 if self.look.get("bgr") is not None:
@@ -707,6 +773,8 @@ def main():
                     else:
                         head = ["NO GRASP: " + res["why"][:150]]   # (3/3, shown at once)
                     head.append("mask: " + mask_note[:100])
+                    if res.get("info", {}).get("centre_rule"):                 # 12b: which point it grasped around
+                        head.append("grasped around: " + res["info"]["centre_rule"])
                     self.look["view_lines"] = head
                     self.look["res"], self.look["gpoint"] = res, gpoint
                     write_view(render_view(self.look["bgr"], K, R_bc, t_bc, self.geom, mask, res, gpoint, head))
@@ -715,6 +783,7 @@ def main():
                         popup(os.path.join(VIEW_DIR, "view.png"), self.popup_state)
             except Exception as e:
                 self.get_logger().warn("live view not drawn: %s" % e)
+            lap("view")
             self.get_logger().info("object mask: " + mask_note)
             for line in GC.summary(res, 8):
                 self.get_logger().info(line)
@@ -731,11 +800,14 @@ def main():
             self.pub.publish(out)
             g1 = res["selected"][0]
             self.look.update(open=res["info"]["open_width"], jaw=g1["jaw_deg"])
+            lap("publish")
             so_note = self.scene_objects(obj, res["info"]["floor_z"])
+            lap("scene")
             return True, ("%d grasp(s) to MoveIt; G1 jaw %.0f deg, tilt %+.0f deg, object %.0f mm -> opening %.0f mm, fingertips %.0f mm above the floor; "
                           "object %.0f mm tall (%s); mask: %s; fused cloud: %s; %s; %.2f s" % (
                               len(res["selected"]), g1["jaw_deg"], g1["tilt_deg"], 1000 * g1["width"], 1000 * g1["open"], g1["tip_mm"],
-                              1000 * res["info"]["height"], res["info"]["floor_note"], mask_note.split(";")[0], fused_note, so_note, time.time() - t_start))
+                              1000 * res["info"]["height"], res["info"]["floor_note"], mask_note.split(";")[0], fused_note, so_note, time.time() - t_start)
+                          + " [grasp step: " + ", ".join("%s %.1f" % kv for kv in tt.items()) + " s]")
 
         def object_mask(self, gm_mask, uv):
             """-> (mask, note) or (None, why). SAM2 first; GraspMolmo's depth region as fallback, refused when merged with its surroundings."""

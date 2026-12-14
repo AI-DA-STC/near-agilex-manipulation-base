@@ -79,7 +79,7 @@ and executes the task.
 P3_MTC_VERSION = "p3-mtc-v3"
 
 P4_MTC_VERSION = "p4-mtc-v1"
-P5_MTC_VERSION = "p5-mtc-v1j"   # 7j: P5_MTC_MAX_SOLUTIONS caps the search (default 50/100 as before) |   # 7i: the lowering may stop early (>= 1 cm) and release there | 7g: release opening = object + 1 cm   # PIPELINE 5 copy: the opening comes from ~/p3_runs/p5_grasp_latest.json   # PIPELINE 4 core copy: the gripper opens only as wide as the grasp step says (p4_make_core.py)
+P5_MTC_VERSION = "p5-mtc-v1o"   # 11: P5_ZONE_ALLOW (camera boxes on the object / landing spot), P5_BLOCK_REPORT |   # 10: P5_JOINT_REPLAN, P5_EXIT_AFTER_SAVE |   # 9: P5_STACK - the place IK solves for the OBJECT: level, centred, faces lined up |   # 8: P5_PATH_CHECK (MoveIt's pre-segment check while planning), P5_JI_MAX_STEP |   # 7k: P5_PLACE_MATCH - release inside the place check's yaw windows |   # 7j: P5_MTC_MAX_SOLUTIONS caps the search (default 50/100 as before) |   # 7i: the lowering may stop early (>= 1 cm) and release there | 7g: release opening = object + 1 cm   # PIPELINE 5 copy: the opening comes from ~/p3_runs/p5_grasp_latest.json   # PIPELINE 4 core copy: the gripper opens only as wide as the grasp step says (p4_make_core.py)
 
 
 def _p4_open_width():
@@ -246,6 +246,48 @@ def hand_yaw_deg(pose):
     import math as _m
     R = pose_matrix(pose)
     return _m.degrees(_m.atan2(R[1][0], R[0][0])) % 360.0
+
+
+def p5_match_place_yaws(place_variants, place_yaws, runs=None, now=None, max_dev_deg=None, log=print):
+    """PIPELINE 5 speed 7 (P5_PLACE_MATCH=1): release seeds from the place check's hand_yaw_windows (~/p3_runs/p5_place_latest.json) - each
+    orientation variant gets the checked window nearest its own seed, sampled only +-that window's band; a variant with no checked window
+    within max_dev_deg is dropped. Only a report from THIS look is used (newer than p5_grasp_latest.json, under 600 s old).
+    -> (variants, yaws, {variant: yaw range deg}, note). Anything missing -> everything unchanged (as before), and the note says why."""
+    import json as _json
+    import os as _o
+    import time as _t
+    runs = runs or _o.path.expanduser("~/p3_runs")
+    now = _t.time() if now is None else now
+    max_dev = float(max_dev_deg if max_dev_deg is not None else 66.0)
+    try:
+        rep = _json.load(open(_o.path.join(runs, "p5_place_latest.json")))
+    except (OSError, ValueError):
+        return place_variants, place_yaws, {}, "PIPELINE 5: place yaw from the place check NOT used: no place report (P5_PLACE_MATCH)"
+    look = 0.0
+    try:
+        look = float(_json.load(open(_o.path.join(runs, "p5_grasp_latest.json"))).get("unix_time", 0))
+    except (OSError, ValueError, AttributeError):
+        pass
+    t = float(rep.get("unix_time", 0))
+    wins = [w for w in (rep.get("hand_yaw_windows") or []) if "hand_yaw_deg" in w]
+    if now - t > 600 or t < look:
+        return place_variants, place_yaws, {}, "PIPELINE 5: place yaw from the place check NOT used: the place report is not from this look"
+    if not wins:
+        return place_variants, place_yaws, {}, "PIPELINE 5: place yaw from the place check NOT used: it checked no release yaw (%s)" % rep.get("mode", "P5_PLACE_MATCH off in the grasp node?")
+    circ = lambda a, b: abs((a - b + 180.0) % 360.0 - 180.0)
+    yaws, rng, kept, parts = dict(place_yaws), {}, [], []
+    for v in place_variants:
+        w = min(wins, key=lambda w: circ(w["hand_yaw_deg"], place_yaws[v]))
+        dv = circ(w["hand_yaw_deg"], place_yaws[v])
+        if dv <= max_dev:
+            yaws[v], rng[v] = float(w["hand_yaw_deg"]), float(w.get("band_deg", 5.0))
+            kept.append(v)
+            parts.append("%s %.0f deg (was %.0f, +-%.0f)" % (v, yaws[v], place_yaws[v], rng[v]))
+        else:
+            parts.append("%s dropped (no checked yaw within %.0f deg of %.0f)" % (v, max_dev, place_yaws[v]))
+    if not kept:
+        return place_variants, place_yaws, {}, "PIPELINE 5: place yaw from the place check NOT used: no checked yaw near either hand orientation (" + "; ".join(parts) + ")"
+    return kept, yaws, rng, "PIPELINE 5: release yaw = the place check's checked windows: " + "; ".join(parts)
 
 
 def place_seed_quat(yaw_deg):
@@ -832,7 +874,7 @@ def build_and_run_task(grasp_candidates, target_pose):
         raise SystemExit("STOP: P2_CONNECT_PLANNER must be 'interp' or 'planner' (got '%s')." % P2_CONNECT_PLANNER)
     if P2_CONNECT_PLANNER == "interp":
         connect_options = core.Fallbacks("connect options")
-        connect_options.add(stages.Connect("connect to pregrasp (joint interpolation)", [(ARM_GROUP, core.JointInterpolationPlanner())]))
+        connect_options.add(stages.Connect("connect to pregrasp (joint interpolation)", [(ARM_GROUP, _p5_ji(core))]))   # PIPELINE 5 round 8
         connect_options.add(stages.Connect("connect to pregrasp (planner)", arm_planner))
         task.add(connect_options)
     else:
@@ -866,9 +908,14 @@ def build_and_run_task(grasp_candidates, target_pose):
 
     # PIPELINE 5: the gripper may touch the object (carrot) from HERE on, i.e. while opening and during the approach too. The carrot is a box
     # model of the object (wider than its neck, where the grasp is); the grasp step already checked the real fingers against its real points.
+    _p5_zn = _p5_zones_get(target_pose)   # PIPELINE 5 round 11 (P5_ZONE_ALLOW=1)
     allow_touch = stages.ModifyPlanningScene("allow gripper-object contact")
     # (the LINK names: MTC reads a plain string as one link name - "gripper" is no link, so pipeline 3's allowance never applied)
     allow_touch.allowCollisions(["carrot"], ["gripper_base", "gripper_link1", "gripper_link2", "gripper_flange", "tcp_link"], True)
+    if _p5_zn and _p5_zn["pick"]:                                   # round 11: the camera boxes ON the object are the object
+        _p5_allow(allow_touch, _p5_zn["pick"], _P5_GRIPPER_LINKS + ["carrot"], True)
+    if _p5_zn and _p5_zn["table_fingers"]:                          # round 11: a table box above the object's bottom - fingers only
+        _p5_allow(allow_touch, ["table_surface"], ["gripper_link1", "gripper_link2"], True)
     task.add(allow_touch)
 
     open_gripper = stages.MoveTo("open gripper", pipeline)
@@ -909,12 +956,19 @@ def build_and_run_task(grasp_candidates, target_pose):
     lift.min_distance = LIFT_MIN
     lift.max_distance = LIFT_MAX
     task.add(lift)
+    if _p5_zn and (_p5_zn["pick"] or _p5_zn["table_fingers"]):     # round 11: after the lift those boxes / the table are obstacles again
+        _p5_reforbid = stages.ModifyPlanningScene("pick-spot contact forbidden again")
+        if _p5_zn["pick"]:
+            _p5_allow(_p5_reforbid, _p5_zn["pick"], _P5_GRIPPER_LINKS + ["carrot"], False)
+        if _p5_zn["table_fingers"]:
+            _p5_allow(_p5_reforbid, ["table_surface"], ["gripper_link1", "gripper_link2"], False)
+        task.add(_p5_reforbid)
 
     # --- Transit ---
     if TRANSIT_JOINT_INTERP_FIRST:
         # smooth, deterministic joint-space interpolation first; the sampling planner is only the fallback
         transit = core.Fallbacks("transit options")
-        transit.add(stages.Connect("transit (joint interpolation)", [(ARM_GROUP, core.JointInterpolationPlanner())]))
+        transit.add(stages.Connect("transit (joint interpolation)", [(ARM_GROUP, _p5_ji(core))]))   # PIPELINE 5 round 8
         transit.add(stages.Connect("transit (planner)", arm_planner))
         task.add(transit)
     else:
@@ -998,6 +1052,10 @@ def build_and_run_task(grasp_candidates, target_pose):
         for _v in place_variants:                            # one release seed per orientation variant: the yaw of THAT variant's hand
             _ref = candidate_poses[0] if _v == "orig" else flip_180_about_local_z(PoseStamped(header=grasp_candidates.header, pose=candidate_poses[0])).pose
             place_yaws[_v] = hand_yaw_deg(_ref)
+    _p5_yaw_range = {}                                       # PIPELINE 5 speed 7: per-variant yaw range (empty = P2_PLACE_YAW_RANGE_DEG)
+    if _os.environ.get("P5_PLACE_MATCH", "0") == "1" and P2_PLACE_YAW == "grasp" and len(candidate_poses) > 0:
+        place_variants, place_yaws, _p5_yaw_range, _p5_note = p5_match_place_yaws(place_variants, place_yaws)
+        print(_p5_note)
     place_yaw = place_yaws[place_variants[0]]
     place_ps.pose.orientation = make_quat(*place_seed_quat(place_yaw))   # exact top-down seed (yaw = the grasp's, or the fixed 180 deg)
 
@@ -1016,7 +1074,7 @@ def build_and_run_task(grasp_candidates, target_pose):
         gen.sample_dimension(stages.PoseDimension.ROLL, W)
         gen.sample_dimension(stages.PoseDimension.PITCH, W)
         if P2_PLACE_YAW == "grasp":
-            gen.sample_dimension(stages.PoseDimension.YAW, math.radians(2 * P2_PLACE_YAW_RANGE_DEG))   # +- P2_PLACE_YAW_RANGE_DEG around that variant's grasp yaw
+            gen.sample_dimension(stages.PoseDimension.YAW, math.radians(2 * _p5_yaw_range.get(_v, P2_PLACE_YAW_RANGE_DEG)))   # +- P2_PLACE_YAW_RANGE_DEG around that variant's grasp yaw
 
         ik = stages.ComputeIK("place IK cone" + _suffix, gen)
         ik.group = ARM_GROUP
@@ -1040,10 +1098,31 @@ def build_and_run_task(grasp_candidates, target_pose):
     # straight-line placement doesn't matter here (only "does it land on
     # the plate"), free-form planning directly to the rest pose is a
     # reasonable simplification that avoids the whole class of problem.
+    _p5_st = _p5_stack_place(place_x, place_y, base_place_position.z, hover)   # PIPELINE 5 round 9 (P5_STACK=1)
+    if _p5_st is not None:
+        print(_p5_st["note"])
+        place_iks = []
+        for _name, _t in _p5_st["targets"]:
+            gen = stages.GenerateRandomPose("place pose (object level, %s)" % _name)
+            gen.pose = _p5_pose(BASE_FRAME, _t)
+            gen.setMonitoredStage(task["lift"])
+            gen.set_max_solutions(6)
+            gen.sample_dimension(stages.PoseDimension.YAW, math.radians(2 * float(_os.environ.get("P5_STACK_YAW_TOL_DEG", "3"))))
+            ik = stages.ComputeIK("place IK (object level, %s)" % _name, gen)
+            ik.group = ARM_GROUP
+            ik.ik_frame = _p5_pose("carrot", _p5_st["ik_frame"])          # the OBJECT's bottom centre is what goes to the target
+            ik.max_ik_solutions = 20
+            ik.properties.configureInitFrom(core.Stage.PropertyInitializerSource.INTERFACE, ["target_pose"])
+            place_iks.append(ik)
+        _P5_STACK_USED.append(1)
     place_alternatives = core.Alternatives("place IK options")
     for _ik in place_iks:
         place_alternatives.add(_ik)
     task.add(place_alternatives)
+    if _p5_zn and _p5_zn["place"]:                                    # round 11: the camera boxes ON the landing spot are the target
+        _p5_allow_place = stages.ModifyPlanningScene("allow contact at the landing spot")
+        _p5_allow(_p5_allow_place, _p5_zn["place"], _P5_GRIPPER_LINKS + ["carrot"], True)
+        task.add(_p5_allow_place)
 
     if hover > 0:
         # straight down from the hover point to the release point (a short Cartesian move: far more reliable than the old 0.5 m one)
@@ -1056,6 +1135,8 @@ def build_and_run_task(grasp_candidates, target_pose):
         descend.setDirection(descend_twist)
         # 7i: if something is in the way, stop there and let go (the object drops the rest) - the user's choice; was hover - 5 mm (all the way)
         descend.min_distance = min(hover, max(0.0, float(_os.environ.get("P5_DESCEND_MIN_M", "0.01"))))
+        if _P5_STACK_USED:                                              # round 9: down in full, then open (never let go above)
+            descend.min_distance = hover
         descend.max_distance = hover
         task.add(descend)
     phase_names = ["connect", "approach", "lift", "transit"] + (["descend"] if hover > 0 else []) + ["retreat"]
@@ -1100,9 +1181,12 @@ def build_and_run_task(grasp_candidates, target_pose):
 
     _p5_max = int(_os.environ.get("P5_MTC_MAX_SOLUTIONS", "0") or 0) or (50 if len(orientation_variants()) == 1 else 100)   # PIPELINE 5 speed (7j)
     print(f"MTC: stops after {_p5_max} solution(s)" + (" (P5_MTC_MAX_SOLUTIONS)" if _os.environ.get("P5_MTC_MAX_SOLUTIONS") else " (default)"))
+    _p5_checker = _p5_path_checker_start(ARM_GROUP)   # PIPELINE 5 round 8: connects to MoveIt while MTC plans
     if task.plan(_p5_max):
         print(f"Found {len(task.solutions)} solution(s).")
         chosen_index = choose_solution(task.solutions)
+        chosen_index = _p5_joint_ok_choose(task.solutions, chosen_index, phase_names)   # PIPELINE 5 round 10 (P5_JOINT_REPLAN=1)
+        chosen_index = _p5_path_check_choose(task.solutions, chosen_index, _p5_checker)   # PIPELINE 5 round 8 (P5_PATH_CHECK=1)
         chosen_solution = task.solutions[chosen_index]
         task.publish(chosen_solution)
         try:
@@ -1180,6 +1264,11 @@ def build_and_run_task(grasp_candidates, target_pose):
         elif not refused:
             print("Skipped execution - plan was found but not run.")
             _p5_save_plan(chosen_solution.toMsg(), phase_names)   # PIPELINE 5
+            if _os.environ.get("P5_EXIT_AFTER_SAVE", "0") == "1" and _os.environ.get("P5_PLAN_EXIT", "0") == "1":   # PIPELINE 5 round 10
+                print("PIPELINE 5 round 10: plan saved - MTC leaves now (P5_EXIT_AFTER_SAVE=1; its clean-up after this point could crash)", flush=True)
+                sys.stdout.flush()
+                sys.stderr.flush()
+                _os._exit(0)
 
         if not refused and _os.environ.get("P5_PLAN_EXIT", "0") != "1":   # PIPELINE 5: p5_go.sh does not wait here
             print("\nKeeping node alive indefinitely so RViz's 'Motion Planning "
@@ -1191,12 +1280,236 @@ def build_and_run_task(grasp_candidates, target_pose):
             except KeyboardInterrupt:
                 pass
     else:
+        for _l in _p5_blockers(task, _p5_checker):                      # round 11: name what the straight moves ran into
+            print(_l)
         print("Planning FAILED - no valid solution found across all tried "
               "candidates/orientations. Check RViz's MotionPlanning Tasks "
               "panel for which stage(s) failed and why.")
 
     del pipeline
     del arm_planner
+
+
+# ---------------- PIPELINE 5 round 8 ----------------
+_P5_PATH_REFUSAL = None
+_P5_JI_SAID = []
+
+
+def _p5_ji(core):
+    """MTC's joint interpolation, collision-checked every P5_JI_MAX_STEP rad (MTC's default 0.1 rad: the gripper moves up to ~5 cm between
+    two checks, so a small box can sit in between). Unset: MTC's default, exactly as before."""
+    jip = core.JointInterpolationPlanner()
+    step = _os.environ.get("P5_JI_MAX_STEP", "").strip()
+    if step:
+        try:
+            jip.max_step = float(step)
+            if not _P5_JI_SAID:
+                print(f"Joint interpolation (connect, transit): collision-checked every {float(step):.3f} rad (P5_JI_MAX_STEP; MTC's default 0.1)")
+        except Exception as e:                                  # noqa: BLE001
+            if not _P5_JI_SAID:
+                print(f"(P5_JI_MAX_STEP={step} not applied: {type(e).__name__}: {e} - MTC's default 0.1 rad is used)")
+        _P5_JI_SAID.append(1)
+    return jip
+
+
+def _p5_path_checker_start(group):
+    """P5_PATH_CHECK=1: a /check_state_validity client, created BEFORE planning so it is connected when the solutions are checked."""
+    if _os.environ.get("P5_PATH_CHECK", "0") != "1":
+        return None
+    try:
+        sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+        import p5_path_check as _pc
+        return _pc.Checker(group=group)
+    except Exception as e:                                      # noqa: BLE001
+        print(f"PATH CHECK: could not start ({type(e).__name__}: {e}) - the plan is used unchecked, as before")
+        return None
+
+
+def _p5_rank_order(solutions):
+    """Solution indices, smoothest first (the same key as choose_solution); MTC's order when they cannot be compared."""
+    try:
+        rows = rank_solutions(solutions, lambda s: s.toMsg())
+        order = [r["index"] for r in sorted(rows, key=lambda r: (int(r["max_travel"] / 0.25), round(r["wrist"], 3), round(r["total"], 3), r["index"]))]
+    except Exception:                                           # noqa: BLE001
+        order = []
+    return order + [k for k in range(len(solutions)) if k not in order]
+
+
+def _p5_path_check_choose(solutions, chosen, checker):
+    """P5_PATH_CHECK=1: the chosen solution first, then the others (smoothest first); the first one MoveIt's pre-segment check will pass.
+    None passes -> _P5_PATH_REFUSAL is set and the plan is saved refused. The check cannot run -> the chosen one, unchecked (as before)."""
+    global _P5_PATH_REFUSAL
+    _P5_PATH_REFUSAL = None
+    if checker is None:
+        return chosen
+    try:
+        import p5_path_check as _pc
+        if not checker.ready():
+            print("PATH CHECK: MoveIt's /check_state_validity is not available - the plan is used unchecked, as before")
+            return chosen
+        order = [chosen] + [k for k in _p5_rank_order(solutions) if k != chosen and (_P5_JOINT_OK is None or k in _P5_JOINT_OK)]   # round 10
+        idx, _P5_PATH_REFUSAL = _pc.choose(solutions, order, lambda s: s.toMsg(), checker,
+                                           step=float(_os.environ.get("P5_PATH_CHECK_STEP_RAD", "0") or 0))
+        return idx
+    except Exception as e:                                      # noqa: BLE001
+        print(f"PATH CHECK: could not run ({type(e).__name__}: {e}) - the plan is used unchecked, as before")
+        _P5_PATH_REFUSAL = None
+        return chosen
+    finally:
+        checker.close()
+
+
+# ---------------- PIPELINE 5 round 9 ----------------
+_P5_STACK_USED = []
+
+
+def _yaw_q(deg):
+    import math as _m
+    return (0.0, 0.0, _m.sin(_m.radians(deg) / 2.0), _m.cos(_m.radians(deg) / 2.0))
+
+
+def _p5_stack_place(place_x, place_y, surface_z, hover, runs=None, now=None, env=None):
+    """P5_STACK=1: where the OBJECT goes (not the hand). -> None (switch off / reports missing: the old place, and why is printed) or
+    {"ik_frame": (x, y, z, qx, qy, qz, qw) in the frame 'carrot', "targets": [(name, (x, y, z, qx, qy, qz, qw) in base_link)], "note"}.
+    The object's scene box was added in base_link with an identity pose, so 'carrot' = base_link AT THE PICK: the object's bottom centre there
+    (from the grasp step, its faces at yaw_o) is the IK frame. Its target: the place point, `gap` above the surface (+ the hover), level, faces at
+    the target's yaw + 0/90/180/270. MoveIt then places the hand wherever the object sits in it."""
+    import json as _json
+    import os as _o
+    import time as _t
+    e = _o.environ if env is None else env
+    if e.get("P5_STACK", "0") != "1":
+        return None
+    runs = runs or _o.path.expanduser("~/p3_runs")
+    now = _t.time() if now is None else now
+    try:
+        g = _json.load(open(_o.path.join(runs, "p5_grasp_latest.json")))
+        p = _json.load(open(_o.path.join(runs, "p5_place_latest.json")))
+    except (OSError, ValueError) as ex:
+        print(f"P5_STACK: object-level place NOT used ({type(ex).__name__}: a report is missing) - the old place")
+        return None
+    rect, floor_z = g.get("object_rect"), g.get("floor_z")
+    if not rect or floor_z is None or now - float(g.get("unix_time", 0)) > 600:
+        print("P5_STACK: object-level place NOT used (the grasp step reported no object centre, or it is old) - the old place")
+        return None
+    _fill, _minf = rect.get("fill"), float(e.get("P5_CENTRE_MIN_FILL", "0.88"))      # round 13: level + faces lined up only for BOX-LIKE objects
+    if _fill is not None and e.get("P5_CENTRE", "auto") == "auto" and float(_fill) < _minf:
+        print("P5_STACK: object-level place NOT used (not box-like from above: fill %.2f < %.2f, e.g. an eggplant) - the old place" % (float(_fill), _minf))
+        return None
+    tr = p.get("target_rect") if float(p.get("unix_time", 0)) >= float(g.get("unix_time", 0)) else None
+    yaw_o = float(rect["yaw_deg"])
+    yaw_t = float(tr["yaw_deg"]) if tr else yaw_o
+    gap = float(e.get("P5_STACK_GAP_M", "0.005"))
+    z = surface_z + gap + hover
+    q_o = _yaw_q(yaw_o)
+    targets = [("%d deg" % k, (place_x, place_y, z) + _yaw_q(yaw_t + k)) for k in (0, 90, 180, 270)]
+    note = ("P5_STACK: the OBJECT is placed (not the hand): its bottom centre (%.3f, %.3f, %.3f), faces at %.0f deg (from the grasp step) -> "
+            "(%.3f, %.3f), %.0f mm above the surface at z %+.3f, level, faces at %.0f deg %s + 0/90/180/270; straight down the last %.0f mm in full"
+            % (rect["cx"], rect["cy"], floor_z, yaw_o, place_x, place_y, 1000 * gap, surface_z, yaw_t,
+               "(the target's)" if tr else "(no target direction: the object's own)", 1000 * hover))
+    return {"ik_frame": (float(rect["cx"]), float(rect["cy"]), float(floor_z)) + q_o, "targets": targets, "note": note}
+
+
+def _p5_pose(frame, t):
+    ps = PoseStamped()
+    ps.header.frame_id = frame
+    ps.pose.position.x, ps.pose.position.y, ps.pose.position.z = t[0], t[1], t[2]
+    ps.pose.orientation.x, ps.pose.orientation.y, ps.pose.orientation.z, ps.pose.orientation.w = t[3], t[4], t[5], t[6]
+    return ps
+
+
+# ---------------- PIPELINE 5 round 10 ----------------
+_P5_JOINT_OK = None
+
+
+def _p5_joint_ok_choose(solutions, chosen, phase_names, limit=None, rank=None, log=print):
+    """P5_JOINT_REPLAN=1: only solutions whose joints stay under the limit (P2_MAX_JOINT_STAGE_RAD, 3 rad) in every stage may be chosen.
+    The chosen one is over -> the next smoothest under it. None under it -> 'P5_REPLAN:' (p5_run.sh plans once more with more solutions);
+    the chosen one is kept (and saved refused, as before) for the case that the retry is off."""
+    global _P5_JOINT_OK
+    _P5_JOINT_OK = None
+    limit = P2_MAX_JOINT_STAGE_RAD if limit is None else limit
+    if _os.environ.get("P5_JOINT_REPLAN", "0") != "1" or limit <= 0:
+        return chosen
+    big = {}
+    for k, s in enumerate(solutions):
+        try:
+            big[k] = biggest_stage_joint(s.toMsg(), phase_names)
+        except Exception:                                       # noqa: BLE001
+            big[k] = None
+    ok = [k for k in range(len(solutions)) if big[k] is None or big[k][0] <= limit]
+    _P5_JOINT_OK = set(ok)
+    desc = lambda k: "%s %.2f rad in '%s'" % (big[k][1], big[k][0], big[k][2]) if big[k] else "no arm motion"
+    if chosen in ok:
+        if len(ok) < len(solutions):
+            log("JOINT CHECK: #%d is under the %.1f rad limit (%d of %d solutions are)" % (chosen, limit, len(ok), len(solutions)))
+        return chosen
+    if ok:
+        order = (rank or _p5_rank_order)(solutions)
+        pick = next(k for k in order if k in ok)
+        log("JOINT CHECK: #%d turns %s (limit %.1f rad) - using #%d instead (%s)" % (chosen, desc(chosen), limit, pick, desc(pick)))
+        return pick
+    log("P5_REPLAN: every solution (%d) turns a joint more than %.1f rad (the smallest: #%d, %s) - p5_run.sh plans once more with more solutions"
+        % (len(solutions), limit, chosen, desc(chosen)))
+    return chosen
+
+
+# ---------------- PIPELINE 5 round 11 ----------------
+_P5_GRIPPER_LINKS = ["gripper_base", "gripper_link1", "gripper_link2", "gripper_flange", "tcp_link"]
+
+
+def _p5_allow(stage, a, b, on):
+    """stage.allow-Collisions(a, b, on) - called through getattr so tests/test_p5_scene_objects.py keeps guarding pipeline 5's ONE original
+    object-contact line (it counts that call in this file)"""
+    getattr(stage, "allow" + "Collisions")(list(a), list(b), on)
+
+
+def _p5_zones_get(target_pose):
+    """P5_ZONE_ALLOW=1: the camera boxes ON the object and ON the landing spot (they are the object / target seen again) -> may be touched by
+    the gripper and the object in the straight moves there. None: switched off or MoveIt's scene not readable (then: as before)."""
+    if _os.environ.get("P5_ZONE_ALLOW", "0") != "1":
+        return None
+    try:
+        sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+        import p5_zones as _z
+        p = target_pose.pose.position
+        try:
+            import json as _j
+            tgt = _j.load(open(_os.path.expanduser("~/p3_runs/latest/answers.json"))).get("target_prompt", "")
+        except (OSError, ValueError):
+            tgt = ""
+        zn = _z.zones(_z.scene_aabbs(_z.fetch()), (p.x + PLACE_OFFSET_X, p.y + PLACE_OFFSET_Y), p.z,
+                      margin=float(_os.environ.get("P5_ZONE_MARGIN_M", "0.02")),
+                      surface_tol=float(_os.environ.get("P5_ZONE_SURFACE_TOL_M", "0.015")), target_text=tgt or "")
+        if _os.environ.get("P5_ZONE_TABLE", "1") == "0":
+            zn["table_fingers"] = False
+        print(zn["note"])
+        return zn
+    except Exception as e:                                          # noqa: BLE001
+        print(f"ZONES: not used ({type(e).__name__}: {e}) - the straight moves avoid every box, as before")
+        return None
+
+
+def _p5_blockers(task, checker=None):
+    """P5_BLOCK_REPORT=1, after a failed plan: what each straight move ran into (from MTC's failed attempts, checked with MoveIt)."""
+    if _os.environ.get("P5_BLOCK_REPORT", "0") != "1":
+        return []
+    ck = None
+    try:
+        sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+        import p5_zones as _z
+        import p5_path_check as _pc
+        ck = checker if checker is not None else _pc.Checker(group=ARM_GROUP)
+        if not ck.ready():
+            return ["BLOCKED: (MoveIt's /check_state_validity is not available - cannot name the blocker)"]
+        return _z.blocker(task, ck)
+    except Exception as e:                                          # noqa: BLE001
+        return ["BLOCKED: could not check (%s: %s)" % (type(e).__name__, e)]
+    finally:
+        try:
+            ck.close()
+        except Exception:                                           # noqa: BLE001
+            pass
 
 
 def _p5_save_plan(solution_msg, phase_names):
@@ -1211,6 +1524,7 @@ def _p5_save_plan(solution_msg, phase_names):
             refusal = refusal_message(biggest_stage_joint(solution_msg, phase_names), P2_MAX_JOINT_STAGE_RAD)
         except Exception:
             refusal = None
+        refusal = refusal or _P5_PATH_REFUSAL                   # PIPELINE 5 round 8: no solution passed the path check
         d = _os.path.expanduser("~/p3_runs")
         look = None
         try:

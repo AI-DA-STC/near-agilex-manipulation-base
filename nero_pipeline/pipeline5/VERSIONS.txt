@@ -12,3 +12,21 @@ install_pipeline5.sh   p5-install-v12f
 NEXT: step 8 wrist-camera takeover (GraspMolmo + SAM2 on the wrist image when the top look fails); then speed
 p5 remote (P5_REMOTE=1, step 2): remote/p5_remote_worker.py p5-remote-worker-v2 | laptop p5_server.py p5-server-v2 | start_pipeline5.sh p5-start-v8b | p5_grasp_node.py p5-grasp-node-v6f | p5-remote-patch-v1
 p5 speed round 1 (p5-speed-patch-v1): p5_run.sh p5-run-v2 (P5_EARLY_WRIST=1) | core/p3_mtc.py p5-mtc-v1j (P5_MTC_MAX_SOLUTIONS) | p5_fuse_node.py p5-fuse-v2 (place guard + wrist timing)
+p5 speed round 2 (p5-speed2-patch-v1): p5_run.sh p5-run-v3 (P5_ONE_CLIENT=1, p5_call_client.py) | p5_fuse_node.py p5-fuse-v3 + p5_keepout.py p5-keepout-v2 (P5_FAST_WRIST=1)
+p5 speed round 3 (p5-speed3-patch-v1): p5_run.sh p5-run-v4 (place + early wrist via the one client, P5_BG_PICTURE, P5_MTC_RETRY) | p5_grasp_node.py p5-grasp-node-v6g (grasp-step timing) | p5_call_client.py v2 | start_pipeline5_fast.sh, p5_fast_plan.sh
+p5 speed round 4 (p5-speed4-patch-v1): p5_grasp_core.py p5-grasp-core-v8m (P5_FAST_GRASP=1: exact, ~2x faster) | start_pipeline5_fast.sh sets P5_FAST_GRASP=1
+p5 speed round 5 (p5-speed5-patch-v1): p5_run.sh p5-run-v5 (P5_QUICK_START) | p5_grasp_node.py p5-grasp-node-v6h (P5_GRASP_WORKER, p5_gen_worker.py) | p5_call_client.py v3 (@at_start)
+p5 speed round 6 (p5-speed6-patch-v1): p5_plan.sh p5-plan-v3 + p5_prep.py (P5_FAST_PREP) | core/p3_go.py p3-go-v7 | p5_run.sh p5-run-v6
+p5 speed round 7 (p5-speed7-patch-v1): p5_go.sh p5-go-v2 + p5_execute.sh v3 + p5_fast_go.sh | p5_place_core.py v4 (P5_PLACE_ON_TOP, P5_PLACE_MATCH) + p5_grasp_node.py v6i + core/p3_mtc.py v1k | p5_fuse_node.py v4 (P5_WRIST_CARVE)
+p5 speed round 7b (p5-speed7b-patch-v1): core/p3_go.py p3-go-v8 (a plan found on the retry is used)
+p5 round 8 (p5-round8-patch-v1): core/p3_mtc.py p5-mtc-v1l (P5_PATH_CHECK, P5_JI_MAX_STEP), p5_exec_plan.py v3 (P5_SAFE_SEND), p5_path_check.py v1
+p5 round 9 (p5-round9-patch-v1): P5_STACK - core/p3_mtc.py v1m, p5_grasp_core v8n, p5_grasp_node v6j, p5_place_core v5, p5_run v7
+p5 windows (p5-windows-patch-v1): picture window at start (P5_LOOK_AT_START), p5_windows.py v1 (P5_WINDOWS)
+p5 round 10 (p5-round10-patch-v1): core/p3_mtc.py v1n (P5_JOINT_REPLAN, P5_EXIT_AFTER_SAVE), core/p3_go.py v9 (P5_KEEP_SAVED_PLAN), p5_run v8 (P5_START_RETRY), p5_health v1, p5_episodes v4
+p5 round 11 (p5-round11-patch-v1): core/p3_mtc.py v1o (P5_ZONE_ALLOW, P5_BLOCK_REPORT), p5_zones.py v1
+p5 round 12 (p5-round12-patch-v1): P5_SUPPORT - p5_grasp_core v8o, p5_grasp_node v6k, p5_support.py v1
+p5 round 12 (p5-round12-patch-v2): P5_SUPPORT + P5_CENTRE - p5_grasp_core v8p, p5_grasp_node v6l, p5_support.py v1
+p5 round 13 (p5-round13-patch-v1): attempt 1 = 10 solutions + fallbacks, retry 20; old place for non-box-like objects
+p5 round 14 (p5-round14-patch-v1): p5_path_check.py v2 - contacts the plan allows are not refusals
+p5 round 15 (p5-round15-install-v1): p5_health.py v2 - keeps looking up to 10 s
+p5 round 16 (p5-round16-patch-v1): p5_fuse_node v5 - P5_GRIPPER_FILTER

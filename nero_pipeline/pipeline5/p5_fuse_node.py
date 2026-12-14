@@ -19,7 +19,9 @@ a ROS parameter overrides it, e.g.  /usr/bin/python3 p4_fuse_node.py --ros-args 
 """
 import numpy as np
 
-VERSION = "p5-fuse-v2"   # v2: waits for THIS look's place region (P5_EARLY_WRIST=1), wrist timing in the message
+VERSION = "p5-fuse-v5"   # v5: P5_GRIPPER_FILTER (its own gripper is not an obstacle) | v4: P5_WRIST_CARVE (top camera sees through -> not an obstacle), P5_WRIST_MAX_AGE_S, P5_WRIST_DUMP
+# p5-fuse-v3:   # v3: P5_FAST_WRIST=1: exact fast filters, live view pauses during the wrist boxes
+# p5-fuse-v2:   # v2: waits for THIS look's place region (P5_EARLY_WRIST=1), wrist timing in the message
 # p5-fuse-v1:   # PIPELINE 5 copy of p4-fuse-v5: own names /p5/..., p5_wrist_* boxes, ~/.p5_offsets.yaml, ~/p5_runs
 # p4-fuse-v5:   # v5: pipeline 3 parts from pipeline4/core (independent of pipeline 3)
 # v4:   # v4: default camera offsets from ~/.p4_offsets.yaml (ROS parameters still override)
@@ -85,6 +87,95 @@ def self_filter(p, chain, radius):
         kq &= d > radius
     keep[idx] = kq
     return p[keep]
+
+
+FAST_WRIST = __import__("os").environ.get("P5_FAST_WRIST", "0") == "1"   # PIPELINE 5 speed 2 (p5-fuse-v3)
+
+
+def robot_filter(p, robot, radius):
+    """PIPELINE 5 speed 2: the same points as removing, frame by frame, every point within `radius` of any robot TF frame origin -
+    but only points inside the bounding box of those origins grown by `radius` are measured (no point outside it can be that close)."""
+    if len(p) == 0 or not robot:
+        return p
+    rp = np.asarray(robot, dtype=np.float64).reshape(-1, 3)
+    pad = radius + 1e-9
+    near = np.all((p >= rp.min(0) - pad) & (p <= rp.max(0) + pad), axis=1)
+    if not near.any():
+        return p
+    idx = np.nonzero(near)[0]
+    q = p[idx]
+    kq = np.ones(len(q), bool)
+    for r in rp:
+        if kq.any():
+            sel = np.nonzero(kq)[0]
+            kq[sel] = np.linalg.norm(q[sel] - r, axis=1) > radius
+    keep = np.ones(len(p), bool)
+    keep[idx] = kq
+    return p[keep]
+
+
+def gripper_filter(p, flange, tcp, radius=0.09, beyond=0.08):
+    """PIPELINE 5 round 16: leave out the wrist camera's view of its OWN gripper - every point within `radius` of the tool axis from the
+    flange to `beyond` past the tool point (the open fingers and the depth smear right behind the fingertips). -> (kept points, number left out)"""
+    if len(p) == 0 or flange is None or tcp is None:
+        return p, 0
+    a, b = np.asarray(flange, np.float64), np.asarray(tcp, np.float64)
+    ab = b - a
+    L = float(np.linalg.norm(ab))
+    if L < 0.02:
+        return p, 0
+    u = ab / L
+    b2 = b + beyond * u
+    lo, hi = np.minimum(a, b2) - radius, np.maximum(a, b2) + radius
+    near = np.all((p >= lo) & (p <= hi), axis=1)
+    if not near.any():
+        return p, 0
+    q = p[near]
+    s = np.clip((q - a) @ u, 0.0, L + beyond)
+    d = np.linalg.norm(q - (a + s[:, None] * u), axis=1)
+    drop = np.zeros(len(p), bool)
+    drop[np.nonzero(near)[0][d < radius]] = True
+    return p[~drop], int(drop.sum())
+
+
+_ENV = __import__("os").environ                                  # PIPELINE 5 speed 7 (p5-fuse-v4)
+GRIPPER_FILTER = _ENV.get("P5_GRIPPER_FILTER", "0") == "1"       # round 16
+GRIPPER_FILTER_R = float(_ENV.get("P5_GRIPPER_FILTER_R_M", "0.09"))
+GRIPPER_FILTER_BEYOND = float(_ENV.get("P5_GRIPPER_FILTER_BEYOND_M", "0.08"))
+WRIST_CARVE = _ENV.get("P5_WRIST_CARVE", "0") == "1"
+WRIST_CARVE_M = float(_ENV.get("P5_WRIST_CARVE_M", "0.03"))
+WRIST_MAX_AGE_S = float(_ENV.get("P5_WRIST_MAX_AGE_S", "0") or 0)
+WRIST_DUMP = _ENV.get("P5_WRIST_DUMP", "0") == "1"
+
+
+def carve_seen_through(P, depth_m, K, R, t, margin=0.03, win=1):
+    """PIPELINE 5 speed 7: drop wrist points the TOP camera sees through. A point is dropped only if the nearest surface the top camera
+    measures in the 3x3 pixels around it lies more than `margin` BEHIND it: the top camera then looks straight through that spot, so nothing is
+    there (wrist-camera noise: mid-air boxes). Points the top camera cannot see (hidden under something, outside its picture, no depth) are kept.
+    R, t: top camera -> base_link. -> (kept points, note, dropped mask)"""
+    P = np.asarray(P, float).reshape(-1, 3)
+    drop = np.zeros(len(P), bool)
+    if len(P) == 0:
+        return P, "carve: no wrist points", drop
+    q = (P - np.asarray(t)) @ np.asarray(R)                        # base_link -> top camera frame
+    z = q[:, 2]
+    h, w = depth_m.shape
+    ok = z > 0.05
+    u = np.full(len(P), -1)
+    v = np.full(len(P), -1)
+    u[ok] = np.round(K[0, 0] * q[ok, 0] / z[ok] + K[0, 2]).astype(int)
+    v[ok] = np.round(K[1, 1] * q[ok, 1] / z[ok] + K[1, 2]).astype(int)
+    inimg = ok & (u >= win) & (u < w - win) & (v >= win) & (v < h - win)
+    d = np.asarray(depth_m, float)
+    d = np.where(np.isfinite(d) & (d > 0.05), d, np.inf)
+    idx = np.nonzero(inimg)[0]
+    if len(idx):
+        nearest = np.full(len(idx), np.inf)
+        for dv in range(-win, win + 1):
+            for du in range(-win, win + 1):
+                nearest = np.minimum(nearest, d[v[idx] + dv, u[idx] + du])
+        drop[idx] = np.isfinite(nearest) & (nearest > z[idx] + margin)
+    return P[~drop], "carved %d of %d wrist point(s) the top camera sees through (margin %.0f mm)" % (int(drop.sum()), len(P), 1000 * margin), drop
 
 
 def fuse_voxels(p_top, p_wrist, voxel):
@@ -284,6 +375,14 @@ def main():
                     v = tf.transform.translation; out.append((v.x, v.y, v.z))
             return out
 
+        def gripper_axis(self):
+            """round 16: (flange, tool point) in base_link now, or (None, None)"""
+            out = []
+            for f in (_ENV.get("P5_GRIPPER_FLANGE", "link7"), _ENV.get("P5_GRIPPER_TCP", "tcp_link")):
+                tf = self.lookup(f, None, None)
+                out.append(None if tf is None else (tf.transform.translation.x, tf.transform.translation.y, tf.transform.translation.z))
+            return out[0], out[1]
+
         def robot_points(self):
             try:
                 frames = yaml.safe_load(self.buf.all_frames_as_yaml()) or {}
@@ -322,6 +421,8 @@ def main():
             return (self.get_clock().now().nanoseconds - (m.header.stamp.sec * 1e9 + m.header.stamp.nanosec)) / 1e9
 
         def tick(self):
+            if FAST_WRIST and getattr(self, "wrist_busy", False):   # PIPELINE 5 speed 2: the wrist boxes are being computed
+                return
             t_start = time.time()
             chain = self.arm_chain()
             pt, st = self.one("top", self.top_range, self.top_off)
@@ -346,10 +447,12 @@ def main():
 
         # ------------------------------------------------ services
         def _wrist_obstacles_cb(self, req, res):
+            self.wrist_busy = True                                   # PIPELINE 5 speed 2 (P5_FAST_WRIST=1): the live view pauses meanwhile
             try:
                 res.success, res.message = self.wrist_obstacles()
             except Exception as e:
                 res.success, res.message = False, "wrist obstacles FAILED: %s: %s" % (type(e).__name__, e)
+            self.wrist_busy = False
             self.get_logger().info(res.message)
             return res
 
@@ -378,6 +481,11 @@ def main():
                 clouds = list(self.wrist_q)
             if not clouds:
                 return False, "REFUSED: no wrist cloud - run p4_wrist_up.sh"
+            if WRIST_MAX_AGE_S > 0:                                  # speed 7: a frozen wrist camera must not give old obstacles
+                a = self.age("wrist")
+                if not (a <= WRIST_MAX_AGE_S):
+                    return False, ("REFUSED: the newest wrist cloud is %.1f s old (P5_WRIST_MAX_AGE_S=%g) - is the wrist camera still streaming? "
+                                   "Restart the pipeline." % (a, WRIST_MAX_AGE_S))
             depth = W.depth_to_m(self.last["depth"], self.depth_scale)
             info = self.last["info"]
             K = np.array(info.k, dtype=float).reshape(3, 3)
@@ -396,30 +504,53 @@ def main():
                 return False, "REFUSED: the object region has no valid top-camera depth, so it cannot be left out of the wrist obstacles"
             chain, robot = self.arm_chain(), self.robot_points()
             parts, n_tf_missing = [], 0
+            g_axis, n_grip = (self.gripper_axis() if GRIPPER_FILTER else (None, None)), 0   # round 16
             for m in clouds:
                 p = self.cloud_in_base(m, "wrist", self.wrist_range, self.wrist_off)
                 if p is None:
                     n_tf_missing += 1
                     continue
                 p = self_filter(p, chain, self.self_radius)
-                for rp in robot:
-                    if len(p):
-                        p = p[np.linalg.norm(p - np.asarray(rp), axis=1) > self.link_radius]
+                if GRIPPER_FILTER:                                   # round 16: its own fingers / the smear behind them
+                    p, k = gripper_filter(p, g_axis[0], g_axis[1], GRIPPER_FILTER_R, GRIPPER_FILTER_BEYOND)
+                    n_grip += k
+                if FAST_WRIST:                                       # PIPELINE 5 speed 2: the same points, only those near the arm measured
+                    p = robot_filter(p, robot, self.link_radius)
+                else:
+                    for rp in robot:
+                        if len(p):
+                            p = p[np.linalg.norm(p - np.asarray(rp), axis=1) > self.link_radius]
                 parts.append(p)
             if not parts:
                 return False, "REFUSED: no TF for any wrist cloud (is p4_wrist_up.sh's calibration publisher running?)"
             Pw = np.concatenate(parts)
+            carve_note, Pw_all, carved = "", Pw, None
+            if WRIST_CARVE:                                          # speed 7: what the top camera sees through is not an obstacle
+                Pw, carve_note, carved = carve_seen_through(Pw, depth, K, R, tt, WRIST_CARVE_M)
             Pw, ko_note = p5_keepout.apply_latest(Pw, self.last.get("mask_source_time"))   # PIPELINE 5: corridor left out
             t_clouds = time.time()
             self.get_logger().info(ko_note)
             boxes, note = W.wrist_boxes(Pw, tz, tbox, place)
             t_boxes = time.time()
             note["keepout"] = ko_note
+            note["carve"] = carve_note
             ok, scene_note = self.scene.set_obstacles(boxes)
             t_scene = time.time()
             age = time.time() - min(self.last["mask_source_time"], self.last["mask_target_time"])
             msg = ("[wrist %.1f s: wait %.1f, clouds %.1f, boxes %.1f, MoveIt %.1f] " % (t_scene - t0, t_wait, t_clouds - t0 - t_wait, t_boxes - t_clouds, t_scene - t_boxes)) + "%s; %s; %s; masks from the look %.0f s ago; %d wrist cloud(s), table z %+.1f mm" % (
                 W.describe(boxes, note), ko_note, scene_note, age, len(parts), 1000 * tz)
+            if carve_note:
+                msg += "; " + carve_note
+            if GRIPPER_FILTER:                                       # round 16
+                msg += ("; gripper filter: %d point(s) of its own gripper left out" % n_grip if g_axis[1] is not None
+                        else "; gripper filter: NO TF for link7 / tcp_link - not applied")
+            if WRIST_DUMP:                                           # speed 7: the last wrist points, for diagnosis (one file, overwritten)
+                try:
+                    np.savez_compressed(os.path.expanduser("~/p5_runs/wrist_points_latest.npz"), points=Pw_all.astype(np.float32),
+                                        carved=(carved if carved is not None else np.zeros(len(Pw_all), bool)), table_z=tz,
+                                        target_lo=np.asarray(tbox[0], float), target_hi=np.asarray(tbox[1], float), time=time.time())
+                except Exception as e:                               # noqa: BLE001
+                    self.get_logger().warn("wrist points not saved: %s" % e)
             self._save(boxes, note, tbox, place, tz, msg)
             return ok, msg
 

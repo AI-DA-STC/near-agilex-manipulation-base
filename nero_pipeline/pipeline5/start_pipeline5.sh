@@ -152,6 +152,8 @@ start "debug_pose_tf_broadcaster" /usr/bin/python3 "$ROOT/scripts/debug_pose_tf_
 # --- fusion (both cameras; keeps GraspMolmo's masks for the wrist obstacles; feeds the grasp node's obstacle check) ---
 start "p5_fuse" /usr/bin/python3 "$D/p5_fuse_node.py"
 [ "${P5_CLOUD_RVIZ:-1}" != 0 ] && start "rviz_clouds" rviz2 -d "$D/p5_clouds.rviz" --ros-args -r __node:=rviz_clouds
+# p5-windows: every pipeline window to its place (bash p5_windows.sh save remembers yours); P5_WINDOWS=1 (start_pipeline5_fast.sh)
+[ "${P5_WINDOWS:-0}" = 1 ] && [ -f "$D/p5_windows.py" ] && start "p5_windows" /usr/bin/python3 "$D/p5_windows.py" restore --watch --wait 86400
 
 # --- checks ---
 echo ""; echo "=== checks ==="
