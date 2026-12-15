@@ -10,3 +10,7 @@
 [submodule "external/easy_handeye2"]
 	path = external/easy_handeye2
 	url = https://github.com/marcoesposito1988/easy_handeye2.git
+[submodule "external/LIBERO"]
+	path = external/LIBERO
+	url = https://github.com/Lifelong-Robot-Learning/LIBERO.git
+	branch = master
