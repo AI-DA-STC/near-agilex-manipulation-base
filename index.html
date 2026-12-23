@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MoSAIC-DUO benchmark results</title>
+<meta name="claude:search" content="A research project page, in light or dark mode, with best-trial and failure-case videos, for MoSAIC-DUO, a modular, dual-camera robot manipulation pipeline, benchmarked on a real robot arm across seven tasks such as stacking cubes and placing a carrot on a plate under clutter or flashing lights. It opens with a full-screen robot video, then lets visitors explore the six pipeline stages, pick a task to watch, and read every trial's outcome, timing and failure causes. An editorial, serif-set white page with navy, blue and gold accents, in the manner of an NVIDIA research project page.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,300..700;1,6..72,300..700&family=Hanken+Grotesk:wght@400..700&display=swap">
+<style>
+:root{color-scheme:light dark;--paper:light-dark(#fff,#0b1120);--ink:light-dark(#0d1b38,#e9eef8);--navy:#0a1430;--muted:light-dark(#5b6680,#9aa6c0);--line:light-dark(#e4e8f0,#1f2a44);--track:light-dark(#f4f6fa,#141d33);--blue:light-dark(#2a55e0,#7397ff);--sky:light-dark(#b8ccff,#3a559e);--sun:#f5c02c;--on-blue:light-dark(#fff,#0b1120);--serif:Newsreader,"Times New Roman",Times,serif;--sans:"Hanken Grotesk","Helvetica Neue",Arial,sans-serif;--ease:cubic-bezier(.2,.7,.2,1)}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:28px}
+body{margin:0;background:var(--paper);color:var(--ink);font:400 18px/1.62 var(--serif);overflow-x:clip;-webkit-font-smoothing:antialiased}
+h1,h2,h3,h4{margin:0;font-weight:400;line-height:1.05}
+h2{font-size:clamp(42px,5.2vw,72px);letter-spacing:-.025em;margin-bottom:22px}
+h3{font-size:24px;font-weight:500;line-height:1.2;letter-spacing:-.01em}
+p{margin:0 0 14px;max-width:64ch;text-wrap:pretty}
+h2,h3{text-wrap:balance}
+a{color:inherit}
+button{font:inherit;color:inherit}
+.ui{font-family:var(--sans)}
+.intro{font-size:clamp(19px,1.7vw,22px);line-height:1.55;max-width:58ch;color:var(--muted)}
+:focus-visible{outline:2px solid var(--blue);outline-offset:3px;border-radius:2px}
+/* scroll reveal */
+html.js .rv{opacity:0;transform:translateY(32px);transition:opacity 1s var(--ease),transform 1s var(--ease);transition-delay:var(--d,0ms)}
+html.js .rv.in{opacity:1;transform:none}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}html{scroll-behavior:auto}html.js .rv{opacity:1;transform:none}}
+</style>
+<style>:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}</style>
+<script>document.documentElement.classList.add('js')</script>
+</head>
+<body>
+
+<style>
+.hero{position:relative;min-height:100svh;display:flex;flex-direction:column;color:#fff;background:var(--navy);overflow:hidden;isolation:isolate}
+.hero video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}
+.hero::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(180deg,rgba(10,20,48,.55) 0%,rgba(10,20,48,0) 24%,rgba(10,20,48,.1) 45%,rgba(10,20,48,.88) 100%),linear-gradient(90deg,rgba(10,20,48,.6) 0%,rgba(10,20,48,0) 65%)}
+.hero.novid{background:radial-gradient(1100px 620px at 78% 26%,#1b3796 0%,rgba(27,55,150,0) 62%),radial-gradient(800px 520px at 8% 100%,rgba(245,192,44,.14) 0%,rgba(245,192,44,0) 60%),var(--navy)}
+.hero.novid video{display:none}
+.hero.novid .topbar{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:26px clamp(16px,4vw,56px)}
+.topbar b{font:500 22px var(--serif);letter-spacing:-.01em}
+.topbar nav{display:flex;gap:30px}
+.topbar nav a{color:#fff;text-decoration:none;font:500 15px var(--sans);opacity:.85;padding:10px 0}
+.topbar nav a:hover{opacity:1;text-decoration:underline;text-underline-offset:6px}
+.hcopy{margin-top:auto;padding:0 clamp(16px,4vw,56px) 40px;max-width:1360px}
+.hero h1{font-size:clamp(64px,12.5vw,196px);font-weight:300;letter-spacing:-.045em;line-height:.88;margin-bottom:24px}
+.acro{font-size:clamp(19px,1.8vw,24px);font-style:italic;line-height:1.4;max-width:46ch;color:#d3dcf5;margin:0 0 30px}
+.acro b{font-style:normal;font-weight:600;color:#fff}
+.cta{display:flex;flex-wrap:wrap;align-items:center;gap:26px}
+.cta a{font:600 16px var(--sans);text-decoration:none}
+.cta .pri{display:inline-flex;align-items:center;min-height:52px;padding:0 28px;background:#fff;color:var(--navy);border-radius:2px}
+.cta .pri:hover{background:var(--sun)}
+.cta .sec{color:#fff;border-bottom:1px solid rgba(255,255,255,.55);padding:6px 0}
+.cta .sec:hover{border-bottom-color:#fff}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) auto;align-items:end;gap:20px;border-top:1px solid rgba(255,255,255,.22);padding:24px clamp(16px,4vw,56px) 30px}
+.stats b{display:block;font:300 clamp(36px,4vw,58px)/1 var(--serif);letter-spacing:-.03em;font-variant-numeric:lining-nums tabular-nums;margin-bottom:8px}
+.stats span{font:15px/1.35 var(--sans);color:#c9d4f2}
+.vctl{appearance:none;border:0;border-bottom:1px solid rgba(255,255,255,.5);background:none;color:#fff;min-height:44px;padding:0;cursor:pointer;font:600 14px var(--sans)}
+.hero.novid .vctl{display:none}
+/* page-load sequence */
+.ld{opacity:0;transform:translateY(26px);animation:up 1.2s var(--ease) forwards;animation-delay:var(--d,0ms)}
+@keyframes up{to{opacity:1;transform:none}}
+@media (max-width:760px){.topbar nav{display:none}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.vctl{grid-column:1/-1;justify-self:start}}
+@media (prefers-reduced-motion:reduce){.ld{opacity:1;transform:none}}
+</style>
+<header class="hero novid" id="top">
+ <video id="hv" muted loop playsinline autoplay preload="auto" aria-label="The MoSAIC-DUO robot arm at work"><source src="videos/hero.mp4" type="video/mp4"><source src="hero.mp4" type="video/mp4"></video>
+ <div class="topbar ld"><b>MoSAIC-DUO</b><nav aria-label="Main"><a href="#overview">Overview</a><a href="#method">Method</a><a href="#gallery">Tasks</a><a href="#results">Results</a></nav></div>
+ <div class="hcopy">
+  <h1 class="ld" style="--d:150ms">MoSAIC-DUO</h1>
+  <p class="acro ld" style="--d:350ms"><b>Mo</b>dular <b>S</b>tages for <b>A</b>daptive <b>I</b>nterpretable manipulation <b>C</b>ontrol with <b>D</b>ual-camera <b>U</b>nified <b>O</b>bservation</p>
+  <div class="cta ld" style="--d:500ms"><a class="pri" href="#gallery">Watch the tasks</a><a class="sec" href="#results">See the results</a></div>
+ </div>
+ <div class="stats ld" style="--d:700ms">
+  <div><b>57/70</b><span>real-world trials succeeded</span></div>
+  <div><b>7</b><span>tasks, 10 trials each</span></div>
+  <div><b>6</b><span>stages, each logged and timed</span></div>
+  <div><b>10/10</b><span>best task, stacking across walls</span></div>
+  <button class="vctl" id="vctl" type="button">Pause video</button>
+ </div>
+</header>
+
+<style>
+.shell{display:grid;grid-template-columns:220px minmax(0,1fr);max-width:1360px;margin:0 auto}
+aside{position:sticky;top:0;height:100vh;overflow-y:auto;padding:96px 16px 24px 28px;font-family:var(--sans)}
+aside small{display:block;font-size:13px;color:var(--muted);margin:0 0 14px 18px}
+aside nav{display:flex;flex-direction:column;border-left:1px solid var(--line)}
+aside nav a{text-decoration:none;color:var(--muted);padding:7px 0 7px 17px;font-size:14px;margin-left:-1px;border-left:1px solid transparent;transition:color .3s}
+aside nav a.sub{padding-left:31px;font-size:13px}
+aside nav a:hover{color:var(--ink)}
+aside nav a.on{color:var(--ink);font-weight:600;border-left:2px solid var(--blue);padding-left:16px}
+aside nav a.sub.on{padding-left:30px}
+main{padding:0 clamp(16px,4vw,64px) 110px}
+section{padding-top:128px}
+@media (max-width:920px){
+ .shell{grid-template-columns:minmax(0,1fr)}
+ aside{position:sticky;top:0;z-index:9;height:auto;padding:0;background:color-mix(in srgb,var(--paper) 94%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+ aside small{display:none}
+ aside nav{flex-direction:row;overflow-x:auto;border-left:0;padding:0 8px}
+ aside nav a,aside nav a.on{flex:none;margin:0;border-left:0;border-bottom:2px solid transparent;padding:14px 12px}
+ aside nav a.sub{display:none}
+ aside nav a.on{border-bottom-color:var(--blue)}
+ html{scroll-padding-top:64px}
+ section{padding-top:80px}
+}
+</style>
+<div class="shell">
+<aside>
+ <small>On this page</small>
+ <nav id="toc" aria-label="Sections">
+  <a href="#overview">Overview</a>
+  <a href="#method">Method</a>
+  <a class="sub" href="#stages">Six stages</a>
+  <a class="sub" href="#setup">Setup</a>
+  <a href="#gallery">Task gallery</a>
+  <a href="#results">Results</a>
+  <a class="sub" href="#every-trial">Every trial</a>
+  <a class="sub" href="#chart-time">Time per trial</a>
+  <a href="#failures">Failure cases</a>
+  <a href="#limits">Limitations</a>
+  <a href="#conclusion">Conclusion</a>
+ </nav>
+</aside>
+<main>
+
+<style>
+.big{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin-top:56px;border-top:1px solid var(--ink)}
+.big div{padding:28px 28px 8px 0}
+.big div+div{padding-left:28px;border-left:1px solid var(--line)}
+.big b{display:block;font:300 clamp(56px,6.4vw,96px)/1 var(--serif);letter-spacing:-.04em;color:var(--blue);margin-bottom:18px;font-variant-numeric:lining-nums tabular-nums}
+.big h3{margin-bottom:8px}
+.big p{font-size:17px;color:var(--muted)}
+@media (max-width:780px){.big{grid-template-columns:minmax(0,1fr)}.big div+div{padding-left:0;border-left:0;border-top:1px solid var(--line)}}
+</style>
+<section id="overview">
+ <h2 class="rv">Overview</h2>
+ <p class="intro rv" style="--d:100ms">MoSAIC-DUO splits robot manipulation into six stages you can watch, time and debug. It sees the table through two cameras: one fixed above, looking straight down, and one on the gripper. We ran it on a real arm for 70 trials across seven tasks, from pick-and-place and stacking to clutter, an unfamiliar background, flashing lights and a hand-over to a person.</p>
+ <div class="big">
+  <div class="rv" style="--d:0ms"><b>8–9/10</b><h3>Visual changes barely matter</h3><p>Carrot-to-plate held up with clutter, a poster background and flashing lights.</p></div>
+  <div class="rv" style="--d:150ms"><b>6/10</b><h3>Hand-over is the hardest task</h3><p>Placing the carrot in a person's hand: the gripper didn't open twice, the carrot slipped once and planning failed once.</p></div>
+  <div class="rv" style="--d:300ms"><b>38 s</b><h3>Motion planning sets the pace</h3><p>Of an average 97 s trial, from 28 s on carrot tasks to 64 s on the eggplant.</p></div>
+ </div>
+</section>
+
+<style>
+#method{container-type:inline-size}
+.stg{list-style:none;padding:0;margin:52px 0 0;border-top:1px solid var(--ink)}
+.stg li{display:grid;grid-template-columns:56px minmax(0,1fr) minmax(0,1.9fr) minmax(0,1fr) minmax(0,.9fr);gap:12px 28px;align-items:start;padding:24px 0;border-bottom:1px solid var(--line)}
+.stg .dot{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font:400 19px var(--serif);border:1.5px solid var(--c);background:color-mix(in srgb,var(--c) 22%,var(--paper))}
+.stg h3{font-size:23px;font-weight:500;margin-top:6px}
+.stg p{margin:6px 0 0;color:var(--muted);font-size:17px;line-height:1.55}
+.stg .tm{padding-top:10px}
+.stg .tm b{display:block;font:500 15px var(--sans);font-variant-numeric:tabular-nums;margin-bottom:8px}
+.stg .tm i{display:block;height:6px;background:var(--c);transform-origin:left}
+html.js .stg.rv .tm i{transform:scaleX(0);transition:transform 1.2s var(--ease);transition-delay:calc(var(--k) * 90ms + 300ms)}
+html.js .stg.rv.in .tm i{transform:none}
+.stg .fl{padding-top:10px;font:15px/1.5 var(--sans);color:var(--muted)}
+.stg .fl strong{display:block;color:var(--ink);font-weight:600}
+.stg .fl.none{opacity:.7}
+.stgkey{display:flex;flex-wrap:wrap;gap:6px 22px;font:14px var(--sans);color:var(--muted);margin:18px 0 0}
+.stgkey i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:7px;vertical-align:-1px}
+@container (max-width:860px){
+ .stg li{grid-template-columns:48px minmax(0,1fr) minmax(0,1fr);gap:10px 20px}
+ .stg li>div:nth-child(2){grid-column:2/-1}
+ .stg li>p{grid-column:2/-1}
+ .stg .tm{grid-column:2}.stg .fl{grid-column:3}
+}
+.sub2{margin:110px 0 8px;font-size:clamp(30px,3vw,40px);font-weight:400;letter-spacing:-.02em}
+.spec{display:grid;grid-template-columns:minmax(130px,220px) minmax(0,1fr);margin:30px 0 0;font-size:18px;border-bottom:1px solid var(--line)}
+.spec dt,.spec dd{margin:0;padding:14px 0;border-top:1px solid var(--line)}
+.spec dt{font:500 15px/1.9 var(--sans);color:var(--muted);padding-right:16px}
+@container (max-width:520px){.spec{grid-template-columns:minmax(0,1fr)}.spec dd{border-top:0;padding-top:0}}
+@media (prefers-reduced-motion:reduce){html.js .stg.rv .tm i{transform:none}}
+</style>
+<section id="method">
+ <h2 class="rv">Method</h2>
+ <p class="intro rv" style="--d:100ms">Every trial runs the same six stages. Each stage is logged and timed on its own, so every failure traces back to the stage where it happened.</p>
+ <ol class="stg rv" id="stages" style="--d:150ms"></ol>
+ <div class="stgkey rv"><span><i style="background:var(--sun)"></i>Arm moving</span><span><i style="background:var(--sky)"></i>Perception</span><span><i style="background:var(--blue)"></i>Motion planning</span><span>Times are averages over the 57 successful trials</span></div>
+
+ <h3 class="sub2 rv" id="setup">Setup</h3>
+ <dl class="spec rv">
+  <dt>Robot arm</dt><dd>AgileX Nero 7-DoF arm with a parallel-jaw gripper</dd>
+  <dt>Compute</dt><dd>NVIDIA Jetson AGX Orin</dd>
+  <dt>Top camera</dt><dd>Orbbec Dabai DC1, fixed above the table and looking straight down</dd>
+  <dt>Wrist camera</dt><dd>Intel RealSense D405, mounted on the gripper</dd>
+  <dt>Perception</dt><dd>GraspMolmo for the grasp and place points; SAM 2 to cut out the object</dd>
+  <dt>Motion planning</dt><dd>MoveIt 2 with MoveIt Task Constructor on ROS 2, arm limited to 0.5 rad/s</dd>
+  <dt>Trials</dt><dd>7 tasks × 10 trials, run on 14 and 15 December 2026, each session recorded on screen and on camera</dd>
+  <dt>Success</dt><dd>The arm reaches the place point and releases the object, as judged by the operator</dd>
+ </dl>
+</section>
+
+<style>
+.gbar{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px 28px;margin:44px 0 26px;border-bottom:1px solid var(--line)}
+.ttabs{display:flex;flex-wrap:wrap;gap:28px}
+.ttab{appearance:none;border:0;background:none;cursor:pointer;font:500 15px var(--sans);color:var(--muted);padding:12px 0;border-bottom:2px solid transparent;margin-bottom:-1px;min-height:44px}
+.ttab:hover{color:var(--ink)}
+.ttab[aria-selected=true]{color:var(--ink);border-bottom-color:var(--ink)}
+.gnav{display:flex;align-items:center;gap:12px;padding-bottom:8px}
+.cwrap{position:relative;margin:0 calc(-1 * clamp(16px,4vw,64px));container-type:inline-size}
+.arw{position:absolute;z-index:3;top:calc(4px + 68cqw * 9 / 32 - 26px);appearance:none;width:52px;height:52px;border-radius:50%;border:1px solid var(--line);background:var(--paper);color:var(--ink);cursor:pointer;display:grid;place-items:center;box-shadow:0 6px 20px rgba(10,20,48,.12);transition:border-color .3s,opacity .3s,transform .3s var(--ease)}
+.arw.prev{left:calc(16cqw - 52px - 16px)}
+.arw.next{right:calc(16cqw - 52px - 16px)}
+.arw:hover:not(:disabled){border-color:var(--ink);transform:scale(1.06)}
+.arw:hover:not(:disabled){border-color:var(--ink)}
+.arw:disabled{opacity:0;pointer-events:none}
+.count{font:500 15px var(--sans);font-variant-numeric:tabular-nums;color:var(--muted);min-width:48px;text-align:center}
+.car{position:relative;display:flex;gap:28px;overflow-x:auto;scroll-snap-type:x mandatory;padding:4px 16% 6px;scrollbar-width:none;outline-offset:6px;-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 9%,#000 91%,transparent 100%);mask-image:linear-gradient(90deg,transparent 0,#000 9%,#000 91%,transparent 100%)}
+.car::-webkit-scrollbar{display:none}
+.slide{flex:0 0 100%;scroll-snap-align:center;opacity:.25;transform:scale(.92);transition:opacity .7s var(--ease),transform .7s var(--ease);cursor:pointer}
+.slide.on{opacity:1;transform:none;cursor:default}
+.slide .cap{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-top:14px}
+.slide .cap b{font:400 21px/1.3 var(--serif)}
+.slide .cap span{font:500 14px var(--sans);color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;flex:none}
+@media (max-width:700px){.car{padding-inline:7%;gap:12px;-webkit-mask-image:none;mask-image:none}.slide .cap b{font-size:18px}#fwrap .slide .cap span{display:none}.gbar{flex-direction:column;align-items:stretch;gap:4px}.gbar .ttabs{flex-wrap:nowrap;overflow-x:auto;gap:20px;scrollbar-width:none}.gbar .ttab{flex:none;font-size:14px}.gnav{justify-content:flex-end}.arw{top:calc(4px + 86cqw * 9 / 32 - 22px);width:44px;height:44px;background:rgba(10,20,48,.55);border-color:rgba(255,255,255,.35);color:#fff;box-shadow:none}.arw.prev{left:calc(7cqw + 8px)}.arw.next{right:calc(7cqw + 8px)}}
+.player{position:relative;aspect-ratio:16/9;overflow:hidden;background:var(--navy);color:#fff}
+.player iframe,.player video{position:absolute;inset:0;width:100%;height:100%;border:0;object-fit:cover}
+.player a,.player .wait,.player .cv{position:absolute;inset:0;display:grid;place-items:center;align-content:center;gap:14px;text-decoration:none;color:#fff;text-align:center;padding:20px;background:radial-gradient(720px 380px at 70% 18%,#1b3796,rgba(27,55,150,0)),var(--navy)}
+.player .play{width:88px;height:88px;border-radius:50%;border:1px solid rgba(255,255,255,.6);display:grid;place-items:center;transition:transform .4s var(--ease),background .4s}
+.player a:hover .play{transform:scale(1.06);background:rgba(255,255,255,.1)}
+.player .pl,.player .cv b{font:400 clamp(20px,2.2vw,28px)/1.2 var(--serif)}
+.player .ps,.player .cv span{font:14px var(--sans);color:#c9d4f2}
+.badge{position:absolute;left:16px;top:14px;z-index:2;font:600 13px var(--sans);color:#fff;opacity:.85;pointer-events:none}
+.ginfo{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1.2fr);gap:40px;margin-top:40px;padding-top:26px;border-top:1px solid var(--ink)}
+.grp-l{font:600 13px var(--sans);color:var(--muted);display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.grp-l i{width:8px;height:8px;border-radius:50%;background:var(--c)}
+.ginfo h3{font-size:clamp(26px,2.3vw,32px);font-weight:400;letter-spacing:-.02em;line-height:1.15;min-height:2.3em}
+.ginfo .tests{font-style:italic;color:var(--muted);margin:4px 0 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.istat{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-content:start;padding-top:22px}
+.istat b{display:block;font:300 46px/1 var(--serif);letter-spacing:-.03em;font-variant-numeric:lining-nums tabular-nums;margin-bottom:8px}
+.istat span{font:14px var(--sans);color:var(--muted)}
+.strip{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:5px;margin:26px 0 10px}
+.strip i{aspect-ratio:1;border-radius:3px;transition:background-color .5s var(--ease),box-shadow .5s var(--ease)}
+.flist{list-style:none;padding:0;margin:0;min-height:120px;font:15px/1.5 var(--sans);color:var(--muted)}
+.flist li{padding:2px 0}
+@media (max-width:900px){.ginfo{grid-template-columns:minmax(0,1fr);gap:8px}.istat{padding-top:14px}}
+.s-s{background:var(--blue)}.s-o{background:var(--sun)}.s-x{background:var(--paper);box-shadow:inset 0 0 0 2px var(--sun)}.s-p{background:var(--paper);box-shadow:inset 0 0 0 1.5px var(--blue)}.s-g{background:var(--paper);box-shadow:inset 0 0 0 1.5px var(--muted);background-image:repeating-linear-gradient(45deg,transparent 0 4px,var(--line) 4px 5.5px)}
+</style>
+<section id="gallery">
+ <h2 class="rv">Task gallery</h2>
+ <p class="intro rv" style="--d:100ms">Every task, from its best trial to the full 10-trial session.</p>
+ <div class="rv" style="--d:200ms" id="gwrap">
+  <div class="gbar">
+   <div class="ttabs" id="vtabs" role="tablist" aria-label="Video"><button class="ttab" type="button" role="tab" data-v="b" aria-selected="true">Best trial</button><button class="ttab" type="button" role="tab" data-v="r" aria-selected="false">Full real-world session</button><button class="ttab" type="button" role="tab" data-v="s" aria-selected="false">Full screen recording</button></div>
+   <div class="gnav"><span class="count" aria-live="polite"></span></div>
+  </div>
+  <div class="cwrap"><div class="car" tabindex="0" aria-roledescription="carousel" aria-label="Tasks"></div><button class="arw prev" type="button" aria-label="Previous"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><button class="arw next" type="button" aria-label="Next"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></div>
+  <div class="ginfo" id="info"></div>
+ </div>
+</section>
+
+<style>
+.block{padding-top:64px;margin-top:64px;border-top:1px solid var(--line)}
+.block:first-of-type{border-top:0;margin-top:20px;padding-top:10px}
+.block h3{font-size:clamp(28px,2.8vw,38px);font-weight:400;letter-spacing:-.02em;margin-bottom:10px}
+.block .sub{font-size:18px;color:var(--muted);margin-bottom:26px;max-width:none}
+.mx{display:grid;grid-template-columns:minmax(150px,230px) minmax(0,1fr) 58px;align-items:center;gap:10px 18px}
+.mx .lab{font-size:18px;text-decoration:none;cursor:pointer}
+.mx .lab:hover{color:var(--blue);font-style:italic}
+.cells{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:6px}
+.cell{aspect-ratio:1;max-height:42px;border-radius:3px;transition:transform .25s var(--ease)}
+.cell:hover,.cell:focus-visible{transform:scale(1.12)}
+html.js .mx.rv .cell{opacity:0;transform:scale(.6);transition:opacity .5s var(--ease),transform .5s var(--ease);transition-delay:calc(var(--k) * 12ms)}
+html.js .mx.rv.in .cell{opacity:1;transform:none}
+.mx .sc{font:600 15px var(--sans);font-variant-numeric:tabular-nums;text-align:right}
+.mx .sc.top{color:var(--blue)}
+.legend{display:flex;flex-wrap:wrap;gap:8px 24px;font:14px var(--sans);color:var(--muted);margin:20px 0 0}
+.legend span{display:inline-flex;align-items:center;gap:8px}
+.legend i{width:14px;height:14px;border-radius:2px;display:inline-block}
+.tip{position:fixed;z-index:20;pointer-events:none;background:var(--ink);color:var(--paper);font:14px var(--sans);padding:7px 11px;border-radius:2px;opacity:0;transform:translate(-50%,-115%);white-space:nowrap}
+.key{display:flex;flex-wrap:wrap;gap:6px 22px;font:14px var(--sans);color:var(--muted);margin:0 0 16px}
+.key i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:7px;vertical-align:-1px}
+.row{display:grid;grid-template-columns:minmax(150px,230px) minmax(0,1fr) 72px;align-items:center;gap:12px 18px;padding:7px 0}
+.row .lab{font-size:18px}
+.row .lab small{display:block;font:13px var(--sans);color:var(--muted)}
+.trk{height:22px;display:flex;gap:2px;transform-origin:left}
+.trk div{height:100%}
+html.js .rv .trk{transform:scaleX(0);transition:transform 1.2s var(--ease);transition-delay:calc(var(--k,0) * 70ms + 200ms)}
+html.js .rv.in .trk{transform:none}
+.row .val{font:15px var(--sans);font-variant-numeric:tabular-nums;text-align:right}
+@media (max-width:600px){
+ .mx,.row{grid-template-columns:minmax(0,1fr) 56px}
+ .mx .lab,.row .lab{grid-column:1/-1;margin-top:8px}
+ .cells{gap:4px}
+}
+@media (prefers-reduced-motion:reduce){html.js .mx.rv .cell,html.js .rv .trk{opacity:1;transform:none}}
+</style>
+<section id="results">
+ <h2 class="rv">Results</h2>
+ <div class="block" id="every-trial">
+  <h3 class="rv">Every trial, at a glance</h3>
+  <p class="sub rv" style="--d:100ms">Each square is one trial, in run order. Hover for details, or click a task to watch it.</p>
+  <div class="mx rv" id="mx"></div>
+  <div class="legend rv"><span><i class="s-s"></i>Success</span><span><i class="s-o"></i>Gripper didn't open at the place point</span><span><i class="s-x"></i>Carrot slipped from the grasp</span><span><i class="s-p"></i>Motion planning failed</span><span><i class="s-g"></i>No reachable grasp</span></div>
+ </div>
+ <div class="block" id="chart-time">
+  <h3 class="rv">Motion planning sets the pace</h3>
+  <p class="sub rv" style="--d:100ms">Average seconds per successful trial. Planning time is what changes between tasks.</p>
+  <div class="rv"><div class="key"><span><i style="background:var(--sky)"></i>Perception</span><span><i style="background:var(--blue)"></i>Motion planning</span><span><i style="background:var(--sun)"></i>Arm moving</span><span><i style="background:var(--line)"></i>Other (checks and hand-offs)</span></div>
+  <div id="c2"></div></div>
+ </div>
+</section>
+
+<style>
+.gbar.solo{justify-content:flex-end}
+.finfo{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:40px;margin-top:40px;padding-top:26px;border-top:1px solid var(--ink)}
+.finfo h3{font-size:clamp(26px,2.3vw,32px);font-weight:400;letter-spacing:-.02em;line-height:1.15;min-height:2.3em}
+.finfo p{color:var(--muted);font-size:19px;line-height:1.55;margin:0;min-height:4.8em;max-width:56ch}
+@media (max-width:900px){.finfo{grid-template-columns:minmax(0,1fr);gap:8px}.finfo h3{min-height:0}}
+</style>
+<section id="failures">
+ <h2 class="rv">Failure cases</h2>
+ <p class="intro rv" style="--d:100ms">What going wrong looks like, and one slip that still counts as a success.</p>
+ <div class="rv" style="--d:200ms" id="fwrap">
+  <div class="gbar solo"><div class="gnav"><span class="count" aria-live="polite"></span></div></div>
+  <div class="cwrap"><div class="car" tabindex="0" aria-roledescription="carousel" aria-label="Failure cases"></div><button class="arw prev" type="button" aria-label="Previous"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><button class="arw next" type="button" aria-label="Next"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></div>
+  <div class="finfo"><div><div class="grp-l" id="fN"><i></i><span></span></div><h3 id="fT"></h3></div><p id="fX"></p></div>
+ </div>
+</section>
+
+<style>
+.lims{list-style:none;padding:0;margin:36px 0 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 48px;border-top:1px solid var(--ink)}
+.lims li{padding:22px 0;border-bottom:1px solid var(--line)}
+.lims b{display:block;font:500 21px/1.3 var(--serif);margin-bottom:6px}
+.lims span{color:var(--muted)}
+@media (max-width:760px){.lims{grid-template-columns:minmax(0,1fr)}}
+.concl p{font-size:clamp(21px,2vw,26px);line-height:1.5;max-width:56ch;font-weight:300}
+.lessons-h{font:600 15px var(--sans);color:var(--muted);margin:44px 0 0}
+.lessons{list-style:none;padding:0;margin:16px 0 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 36px;border-top:1px solid var(--ink);counter-reset:l}
+.lessons li{counter-increment:l;padding:22px 0;border-bottom:1px solid var(--line)}
+.lessons li::before{content:counter(l);display:block;font:300 44px/1 var(--serif);color:var(--blue);margin-bottom:14px}
+.concl .lessons p{font-size:19px;line-height:1.5;font-weight:400;margin:0}
+@media (max-width:860px){.lessons{grid-template-columns:minmax(0,1fr)}}
+footer{margin-top:110px;padding-top:24px;border-top:1px solid var(--ink);font:14px var(--sans);color:var(--muted);display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px}
+footer a{text-decoration:none}
+footer a:hover{color:var(--ink)}
+</style>
+<section id="limits">
+ <h2 class="rv">Limitations</h2>
+ <ul class="lims">
+  <li class="rv"><b>Small evaluation</b><span>Each task ran for only 10 trials, so each success rate is uncertain by about ±20 percentage points. Objects were placed at random by hand, and an operator judged success rather than measuring the placement.</span></li>
+  <li class="rv" style="--d:120ms"><b>Operator in the loop</b><span>An operator approves every plan in RViz before it runs, and the arm has only a software stop. The system has not been run unsupervised.</span></li>
+  <li class="rv"><b>No re-perception</b><span>The system looks at the scene once, before planning. It doesn't check the object again before grasping or releasing, so a moving target or a slightly wrong place point leads to a miss.</span></li>
+  <li class="rv" style="--d:120ms"><b>Planning time</b><span>Motion planning takes about 38 s of the 97 s average trial, which is too slow for interactive use.</span></li>
+ </ul>
+</section>
+
+<section id="conclusion" class="concl">
+ <h2 class="rv">Conclusion</h2>
+ <p class="rv" style="--d:100ms">MoSAIC-DUO performs language-conditioned pick-and-place on a 7-DoF arm from a short typed prompt. GraspMolmo predicts the grasp and place points, a geometric generator computes a gripper-specific grasp around that point, and MoveIt Task Constructor plans the full task against an obstacle map fused from two cameras.</p>
+ <p class="rv" style="--d:150ms">Across seven real-world tasks the system succeeded in 57 of 70 trials (81%). Clutter, an unfamiliar background and flashing lights had little effect, with 8–9 successes out of 10 in each case.</p>
+ <h3 class="lessons-h rv">Three lessons stood out</h3>
+ <ol class="lessons">
+  <li class="rv"><p>Learned grasp generators transfer poorly to grippers they were not trained on. For this gripper, a geometric method proved more reliable.</p></li>
+  <li class="rv" style="--d:120ms"><p>Language understanding and grasp geometry are better handled by separate modules than by a single model.</p></li>
+  <li class="rv" style="--d:240ms"><p>Logging every stage made each failure traceable to a specific cause, which guided most of the improvements.</p></li>
+ </ol>
+</section>
+<footer><span>MoSAIC-DUO benchmark, December 2026</span><a href="#top">Back to top</a></footer>
+</main>
+</div>
+<div class="tip" id="tip" role="tooltip"></div>
+
+<script>
+{
+// ---------- Data (from the final 10-trial session logs) ----------
+const TRIALS = 10;
+// clip: optional short video file shipped with the page; robot: YouTube id of the real-world video
+const RUNS = [
+ {name:'Eggplant in sink to basket', short:'Eggplant to basket', g:0, tests:'Pick and place from a sink into a basket', id:'McpIsV86ed8', robot:'CBDTu_ZCesU', clip:'videos/best-eggplant.mp4', time:127.7, perc:18.3, mp:63.8, move:32.5, t:'sssssssspp', w:[161,114,114,187,114,103,107,121,73,62]},
+ {name:'Stacking cubes', short:'Stacking cubes', g:0, tests:'Precise placement of one cube on another', id:'H7zWKoczIHg', robot:'taGBGcSLjf8', clip:'videos/best-stacking.mp4', time:107.9, perc:17.6, mp:46.1, move:31.9, t:'spssssgsss', w:[93,69,93,107,130,133,31,83,101,124]},
+ {name:'Stacking cubes across walls', short:'Stacking across walls', g:0, tests:'Stacking with walls in the way', id:'rt68H4PrZeA', robot:'GS6YDVxobGo', clip:'videos/best-stacking-walls.mp4', time:90.3, perc:15.9, mp:29.6, move:32.4, t:'ssssssssss', w:[77,86,91,81,86,90,92,90,120,89]},
+ {name:'Carrot to plate, cluttered scene', short:'Carrot, clutter', g:1, tests:'Clutter around the target', id:'JUErxI0vIFQ', robot:'ZEWudluVRX8', clip:'videos/best-carrot-clutter.mp4', time:84.4, perc:13.3, mp:29.8, move:28.7, t:'sssgssssss', w:[72,90,94,32,72,88,88,84,89,82]},
+ {name:'Carrot to plate, poster background', short:'Carrot, poster', g:1, tests:'An out-of-domain poster behind the scene', id:'AxxOCiUbnCM', robot:'RTG7yc12dUk', clip:'videos/best-carrot-poster.mp4', time:85.2, perc:12.7, mp:28.1, move:32.7, t:'sssssssoso', w:[71,86,83,84,85,86,103,80,85,86]},
+ {name:'Carrot to plate, flashing lights', short:'Carrot, flashing lights', g:1, tests:'Changing, flashing lighting', id:'3R8bNkgIQzQ', robot:'FEhK6qk2wW4', clip:'videos/best-carrot-lights.mp4', time:85.9, perc:13.8, mp:28.5, move:30.8, t:'ssssssxsos', w:[81,86,86,87,83,91,88,89,85,85]},
+ {name:'Carrot to hand', short:'Carrot to hand', g:2, tests:"Handing the carrot to a person", id:'pCJ7FP91udI', robot:'rqA0Smzlqx8', clip:'videos/best-carrot-hand.mp4', time:102.5, perc:14.9, mp:46.9, move:27.4, t:'sxpsssosso', w:[113,96,75,78,97,92,100,114,122,108]}
+];
+const GROUPS = [['Core skills','Pick-and-place and stacking','var(--blue)'],['Robustness','Carrot to plate under visual changes','var(--sky)'],['Interaction','Handing an object to a person','var(--sun)']];
+const OUT = {s:'Success', o:"Gripper didn't open at the place point", x:'Carrot slipped from the grasp', p:'Motion planning failed', g:'No reachable grasp'};
+const STAGES = [
+ {n:'Start pose', s:13.2, c:'var(--sun)', what:"The arm moves out of the cameras' view of the table, so every trial begins from the same place.", f:null},
+ {n:'Find the object', s:4.5, c:'var(--sky)', what:"GraspMolmo reads the top camera's colour image and the object's name, and returns where to grasp it.", f:null},
+ {n:'Grasp search', s:5.7, c:'var(--sky)', what:'SAM 2 cuts the object out of the image; a search over jaw angle, tilt and height, checked against a measured gripper model, keeps the best three grasps.', f:['g']},
+ {n:'Place and obstacles', s:5.0, c:'var(--sky)', what:"GraspMolmo returns the place point, the top camera's depth becomes collision boxes, and everything is converted into the arm's frame.", f:null},
+ {n:'Plan', s:38.2, c:'var(--blue)', what:'MoveIt Task Constructor plans the whole pick-and-place at once, keeps the smoothest solution and retimes it to 0.5 rad/s.', f:['p']},
+ {n:'Execute', s:17.8, c:'var(--sun)', what:'The arm picks the object up and releases it at the place point, while an operator keeps a hand on the stop.', f:['o','x']}
+];
+const FDESC = {o:'The arm reached the place point but the gripper stayed closed', x:'The carrot fell out of the gripper while being carried', p:'Grasp out of reach, or a camera mount in the way', g:'Object too far from the arm'};
+// failure breakdown shown in the chart (counts must add up to the failed trials)
+const FCASES = [
+ {title:'Carrot slipped from the grasp', n:'2 trials, failed', c:'var(--sun)', clip:'videos/fail-carrot-slip.mp4', text:'The gripper closed on the carrot, but it slipped out while the arm was carrying it.'},
+ {title:"Gripper didn't open", n:'5 trials on carrot tasks, failed', c:'var(--sun)', clip:'videos/fail-gripper-no-open.mp4', text:'The arm reached the place point, but the gripper stayed closed, so the carrot was never placed.'},
+ {title:'Cube slipped and fell', n:'2 trials, counted as success', c:'var(--blue)', clip:'videos/fail-cube-drop.mp4', text:'The arm reached the place point and released the cube, which then slid off. Release is our success line, so both count as successes.'}
+];
+// -----------------------------------------------------------------
+RUNS.forEach(r => r.ok = [...r.t].filter(c => c === 's').length);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $ = id => document.getElementById(id);
+const cnt = k => [].concat(k).reduce((n, kk) => n + RUNS.reduce((a, r) => a + [...r.t].filter(c => c === kk).length, 0), 0);
+const FTOT = cnt(['o','x','p','g']);
+const TOTAL = STAGES.reduce((a, s) => a + s.s, 0);
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// hero video
+const hero = $('top'), hv = $('hv');
+const showVid = () => hero.classList.remove('novid');
+hv.addEventListener('loadeddata', showVid);
+if (hv.readyState >= 2) showVid();
+if (reduce) hv.pause();
+$('vctl').textContent = reduce ? 'Play video' : 'Pause video';
+$('vctl').addEventListener('click', () => { if (hv.paused) { hv.play().catch(() => {}); $('vctl').textContent = 'Pause video'; } else { hv.pause(); $('vctl').textContent = 'Play video'; } });
+
+// stages: everything visible at once, no clicking
+{
+ const mx = Math.max(...STAGES.map(s => s.s));
+ $('stages').innerHTML = STAGES.map((s, i) => {
+  const fl = s.f ? `<div class="fl"><strong>${cnt(s.f)} of ${FTOT} failures</strong>${s.f.map(k => `${esc(OUT[k])}: ${cnt(k)}`).join('<br>')}</div>` : '<div class="fl none">No failures traced here</div>';
+  return `<li style="--c:${s.c};--k:${i}"><span class="dot">${i + 1}</span><div><h3>${esc(s.n)}</h3></div><p>${esc(s.what)}</p><div class="tm"><b>${s.s} s</b><i style="width:${(s.s / mx * 100).toFixed(1)}%"></i></div>${fl}</li>`;
+ }).join('');
+}
+
+// gallery: one task at a time, the previous and next faded at the sides
+const embed = window.self === window.top; // inline YouTube only when the page is not inside a sandboxed frame
+let cur = 0, view = 'b';
+const VLAB = {b:'Best trial', r:'Full real-world session', s:'Full screen recording'};
+const playSvg = '<svg width="26" height="26" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M9 6v12l10-6z"/></svg>';
+const clipHtml = (src, label) => `<video src="${esc(src)}" autoplay muted loop playsinline controls preload="metadata" aria-label="${esc(label)}"></video>`;
+const waitHtml = (t, sub) => `<div class="wait"><span class="pl">${esc(t)}</span><span class="ps">${esc(sub)}</span></div>`;
+// if a clip file is missing, show a calm placeholder instead of a broken player
+function guard(box, msg){ const v = box.querySelector('video'); if (v) v.addEventListener('error', () => { v.outerHTML = waitHtml(msg, 'Clip coming soon'); }); }
+function media(r){
+ if (view === 'b') return clipHtml(r.clip, `${r.name}, best trial`);
+ const id = view === 'r' ? r.robot : r.id;
+ if (!id) return waitHtml(r.name, `${VLAB[view]} coming soon`);
+ if (embed) return `<iframe src="https://www.youtube-nocookie.com/embed/${esc(id)}" title="${esc(r.name)}, ${VLAB[view]}" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen></iframe>`;
+ return `<a href="https://youtu.be/${esc(id)}" target="_blank" rel="noopener"><span class="play">${playSvg}</span><span class="pl">${esc(r.name)}</span><span class="ps">${VLAB[view]} on YouTube, all 10 trials, about 15 minutes</span></a>`;
+}
+// a carousel: one item in the middle, the previous and next faded at the sides
+function carousel(root, items, o){
+ const car = root.querySelector('.car'), prev = root.querySelector('.prev'), next = root.querySelector('.next'), count = root.querySelector('.count');
+ car.innerHTML = items.map((it, i) => `<div class="slide" data-i="${i}" role="group" aria-label="${i + 1} of ${items.length}: ${esc(it.name)}"><div class="player"></div><div class="cap">${o.caption(it)}</div></div>`).join('');
+ const slides = [...car.children], st = {cur:0, inView:false};
+ function paint(){
+  slides.forEach((sl, k) => {
+   const box = sl.querySelector('.player'), on = k === st.cur;
+   sl.classList.toggle('on', on); sl.setAttribute('aria-hidden', on ? 'false' : 'true');
+   if (on) { box.innerHTML = `<span class="badge">${esc(o.badge(items[k]))}</span>` + o.media(items[k]); guard(box, items[k].name); }
+   else if (!box.querySelector('.cv')) box.innerHTML = `<div class="cv"><b>${esc(items[k].name)}</b><span>${esc(o.sub(items[k]))}</span></div>`;
+  });
+  count.textContent = `${st.cur + 1} / ${items.length}`;
+  prev.disabled = st.cur === 0; next.disabled = st.cur === items.length - 1;
+  o.info(items[st.cur]);
+ }
+ const centreOf = i => slides[i].offsetLeft - (car.clientWidth - slides[i].offsetWidth) / 2;
+ function go(i, smooth = true){
+  i = Math.max(0, Math.min(items.length - 1, i));
+  if (i !== st.cur) { st.cur = i; paint(); }
+  car.scrollTo({left: centreOf(i), behavior: smooth && !reduce ? 'smooth' : 'auto'});
+ }
+ let settle;
+ car.addEventListener('scroll', () => { clearTimeout(settle); settle = setTimeout(() => {
+  const mid = car.scrollLeft + car.clientWidth / 2;
+  let best = 0, d = Infinity; slides.forEach((sl, k) => { const dd = Math.abs(sl.offsetLeft + sl.offsetWidth / 2 - mid); if (dd < d) { d = dd; best = k; } });
+  if (best !== st.cur) { st.cur = best; paint(); }
+ }, 140); }, {passive:true});
+ car.addEventListener('click', e => { const sl = e.target.closest('.slide'); if (sl && +sl.dataset.i !== st.cur) go(+sl.dataset.i); });
+ prev.addEventListener('click', () => go(st.cur - 1));
+ next.addEventListener('click', () => go(st.cur + 1));
+ const vis = new IntersectionObserver(es => { st.inView = es[0].isIntersecting; }, {threshold:.35});
+ vis.observe(root);
+ document.addEventListener('keydown', e => {
+  if (!st.inView || e.altKey || e.ctrlKey || e.metaKey || e.target.closest('input,textarea,select')) return;
+  if (e.key === 'ArrowRight') { e.preventDefault(); go(st.cur + 1); }
+  if (e.key === 'ArrowLeft') { e.preventDefault(); go(st.cur - 1); }
+ });
+ const ro = new ResizeObserver(() => car.scrollTo({left: centreOf(st.cur)}));
+ ro.observe(car);
+ paint(); car.scrollTo({left: centreOf(0)});
+ return {go, paint};
+}
+
+// task gallery
+// fixed info layout: elements are created once and only their content changes
+$('info').innerHTML = `<div><div class="grp-l" id="iG"><i></i><span></span></div><h3 id="iN"></h3><p class="tests" id="iT"></p></div><div class="istat"><div><b id="iOk"></b><span>trials succeeded</span></div><div><b id="iTm"></b><span>per successful trial</span></div></div><div><div class="strip" id="iS">${'<i></i>'.repeat(TRIALS)}</div><ul class="flist" id="iF"></ul></div>`;
+const G = carousel($('gwrap'), RUNS, {
+ caption: r => `<b>${esc(r.name)}</b><span>${r.ok}/${TRIALS}</span>`,
+ badge: () => VLAB[view], media, sub: r => `${r.ok}/${TRIALS} trials succeeded`,
+ info: r => {
+  $('iG').style.setProperty('--c', GROUPS[r.g][2]); $('iG').querySelector('span').textContent = GROUPS[r.g][0];
+  $('iN').textContent = r.name; $('iT').textContent = r.tests;
+  $('iOk').textContent = `${r.ok}/${TRIALS}`; $('iTm').textContent = `${r.time} s`;
+  [...$('iS').children].forEach((el, j) => { const c = r.t[j]; el.className = 's-' + c; el.title = `Trial ${j + 1}: ${OUT[c]}, ${r.w[j]} s`; });
+  const fl = [...r.t].map((c, j) => c === 's' ? null : `Trial ${j + 1}: ${OUT[c].toLowerCase()}`).filter(Boolean);
+  $('iF').innerHTML = (fl.length ? fl : ['All 10 trials succeeded.']).map(x => `<li>${esc(x)}</li>`).join('');
+  [...$('vtabs').children].forEach(t => t.setAttribute('aria-selected', t.dataset.v === view));
+ }
+});
+$('vtabs').addEventListener('click', e => { const t = e.target.closest('.ttab'); if (t) { view = t.dataset.v; G.paint(); } });
+document.addEventListener('click', e => { const a = e.target.closest('[data-task]'); if (a) G.go(+a.dataset.task, false); });
+
+// failure cases
+const FITEMS = FCASES.map(f => ({...f, name: f.title}));
+carousel($('fwrap'), FITEMS, {
+ caption: f => `<b>${esc(f.title)}</b><span>${esc(f.n)}</span>`,
+ badge: f => /success/.test(f.n) ? 'Counted as success' : 'Failure case', sub: f => f.n,
+ media: f => clipHtml(f.clip, f.title),
+ info: f => { $('fN').style.setProperty('--c', f.c); $('fN').querySelector('span').textContent = f.n; $('fT').textContent = f.title; $('fX').textContent = f.text; }
+});
+
+// trial matrix
+const best = Math.max(...RUNS.map(r => r.ok));
+$('mx').innerHTML = RUNS.map((r, i) => `<a class="lab" href="#gallery" data-task="${i}">${esc(r.short)}</a><div class="cells">${[...r.t].map((c, j) => `<span class="cell s-${c}" style="--k:${i * 10 + j}" tabindex="0" data-tip="${esc(r.short)}, trial ${j + 1}: ${OUT[c]}, ${r.w[j]} s" aria-label="Trial ${j + 1}: ${OUT[c]}"></span>`).join('')}</div><span class="sc${r.ok === best ? ' top' : ''}">${r.ok}/${TRIALS}</span>`).join('');
+const tip = $('tip');
+const showTip = e => { const c = e.target.closest('[data-tip]'); if (!c) { tip.style.opacity = 0; return; } const b = c.getBoundingClientRect(); tip.textContent = c.dataset.tip; tip.style.left = (b.left + b.width / 2) + 'px'; tip.style.top = b.top + 'px'; tip.style.opacity = 1; };
+$('mx').addEventListener('pointerover', showTip);
+$('mx').addEventListener('focusin', showTip);
+$('mx').addEventListener('pointerleave', () => tip.style.opacity = 0);
+$('mx').addEventListener('focusout', () => tip.style.opacity = 0);
+addEventListener('scroll', () => tip.style.opacity = 0, {passive:true});
+
+// charts
+{
+ const max = Math.max(...RUNS.map(r => r.time)) * 1.02, w = v => (v / max * 100).toFixed(1) + '%';
+ $('c2').innerHTML = RUNS.map((r, i) => `<div class="row"><span class="lab">${esc(r.short)}</span><div class="trk" style="--k:${i}" title="Perception ${r.perc} s, motion planning ${r.mp} s, arm moving ${r.move} s"><div style="width:${w(r.perc)};background:var(--sky)"></div><div style="width:${w(r.mp)};background:var(--blue)"></div><div style="width:${w(r.move)};background:var(--sun)"></div><div style="width:${w(r.time - r.perc - r.mp - r.move)};background:var(--line)"></div></div><span class="val">${r.time} s</span></div>`).join('');
+}
+
+// scroll reveal
+const rvs = [...document.querySelectorAll('.rv')];
+if ('IntersectionObserver' in window && !reduce) {
+ const rvObs = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); rvObs.unobserve(e.target); } }), {rootMargin:'0px 0px -10% 0px', threshold:.12});
+ rvs.forEach(el => rvObs.observe(el));
+} else rvs.forEach(el => el.classList.add('in'));
+// anything jumped to directly shows at once
+addEventListener('hashchange', () => { const t = document.querySelector(location.hash); if (t) t.querySelectorAll('.rv').forEach(el => el.classList.add('in')); });
+
+// agenda follows scroll
+const links = [...document.querySelectorAll('#toc a')];
+const targets = links.map(a => document.querySelector(a.getAttribute('href'))).filter(Boolean);
+const mark = () => { let c = targets[0]; for (const t of targets) if (t.getBoundingClientRect().top < innerHeight * 0.3) c = t; links.forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + c.id)); };
+addEventListener('scroll', mark, {passive:true}); mark();
+}
+</script>
+</body>
+</html>
